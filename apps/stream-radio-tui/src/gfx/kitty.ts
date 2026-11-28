@@ -12,6 +12,7 @@ const CHUNK = 4096
 // The ids each part of the screen draws with.
 export const ART_IDS = { first: 1, last: 200 }
 export const WAVE_IDS = { first: 201, last: 210 }
+export const VIDEO_IDS = { first: 301, last: 500 }
 
 const apc = (control: string, payload = '') => `\x1b_G${control}${payload ? `;${payload}` : ''}\x1b\\`
 
@@ -20,8 +21,9 @@ export function transmitRgba(id: number, width: number, height: number, rgba: Ui
   return transmitDeflated(id, width, height, deflateSync(rgba))
 }
 
-// The same, from pixels already deflated (as screen.ts does off the main thread).
-export function transmitDeflated(id: number, width: number, height: number, deflated: Uint8Array): string {
+// The same, from pixels already deflated (as screen.ts does off the main thread):
+// RGBA (f=32), or RGB (f=24) for a video frame.
+export function transmitDeflated(id: number, width: number, height: number, deflated: Uint8Array, format: 24 | 32 = 32): string {
   const data = Buffer.from(deflated.buffer, deflated.byteOffset, deflated.byteLength).toString('base64')
   const chunks: string[] = []
   for (let i = 0; i < data.length; i += CHUNK) chunks.push(data.slice(i, i + CHUNK))
@@ -29,10 +31,16 @@ export function transmitDeflated(id: number, width: number, height: number, defl
   return chunks
     .map((chunk, i) => {
       const more = i < chunks.length - 1 ? 1 : 0
-      return i === 0 ? apc(`a=t,q=2,f=32,o=z,s=${width},v=${height},i=${id},m=${more}`, chunk) : apc(`m=${more}`, chunk)
+      return i === 0 ? apc(`a=t,q=2,f=${format},o=z,s=${width},v=${height},i=${id},m=${more}`, chunk) : apc(`m=${more}`, chunk)
     })
     .join('')
 }
+
+// RGB pixels the terminal reads itself from the POSIX shared memory object
+// `name` (t=s), which it then unlinks: a few bytes on the pty however big the
+// picture. Only a terminal on this machine can.
+export const transmitShm = (id: number, width: number, height: number, name: string): string =>
+  apc(`a=t,q=2,f=24,t=s,s=${width},v=${height},S=${width * height * 3},i=${id}`, Buffer.from(name).toString('base64'))
 
 // Image `id` shown wherever its placeholder cells are, scaled to cols × rows cells.
 export const placeVirtual = (id: number, cols: number, rows: number): string => apc(`a=p,U=1,q=2,i=${id},c=${cols},r=${rows}`)

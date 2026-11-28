@@ -1,0 +1,187 @@
+import { spawn as nodeSpawn } from 'node:child_process'
+import os from 'node:os'
+import type { Readable } from 'node:stream'
+import type { Spawn } from './mpv-child'
+import type { Cell } from '../gfx/probe'
+import type { VideoLimits } from '../gfx/screen'
+
+// Video for the art panel: an mpv of the TUI's own decodes the playing thing's
+// picture, small, while the player plays its sound. It writes raw RGB frames at
+// a fixed rate to a pipe, as fast as the pipe takes them; the loop below reads
+// the frame for the player's position and no further, so mpv waits on the
+// pipe and the memory held is a frame or two, however long the video.
+
+// What decodes, from where, into a width × height box (the picture fitted
+// inside, black bars around it), `fps` frames a second.
+export type VideoJob = { target: string; start: number; width: number; height: number; fps: number; client?: string }
+
+// The YouTube format to decode: video alone (the player has the sound), no
+// bigger than needed, else whatever there is.
+const ytdlFormat = (height: number) => {
+  const cap = height <= 240 ? 240 : 360
+  return `bv*[height<=${cap}]/b[height<=${cap}]/wv*/w`
+}
+
+export function videoArgs(job: VideoJob): string[] {
+  const { target, start, width, height, fps, client } = job
+  const isUrl = /^[a-z][\w+.-]*:\/\//i.test(target)
+  return [
+    '--audio=no',
+    '--sub=no',
+    // --start lands on the frame asked for, not the keyframe before it
+    '--hr-seek=yes',
+    `--start=${Math.max(0, start).toFixed(3)}`,
+    ...(isUrl ? ['--ytdl=yes', `--ytdl-format=${ytdlFormat(height)}`] : ['--ytdl=no']),
+    ...(client ? [`--ytdl-raw-options-append=extractor-args=youtube:player_client=${client}`] : []),
+    `--vf=lavfi=[fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:-1:-1,format=rgb24]`,
+    '--o=-',
+    '--of=rawvideo',
+    '--ovc=rawvideo',
+    '--really-quiet',
+    '--',
+    target,
+  ]
+}
+
+// The decode's size for a cols × rows box: each strip a whole number of pixel
+// rows, in the cells' shape, within the limits.
+export function decodeSize(cols: number, rows: number, cell: Cell, limits: VideoLimits): { width: number; height: number } {
+  const across = cols * cell.width
+  let k = Math.min(cell.height, Math.floor(limits.maxHeight / rows), Math.floor((limits.maxWidth * cell.height) / across))
+  k = Math.max(1, k)
+  return { width: Math.max(2, Math.round((across * k) / cell.height)), height: rows * k }
+}
+
+// A running decode. read(): the next frame, or null when none is ready yet.
+// ended: mpv is gone; failed, when it went without a frame.
+export type Decoder = { read(): Buffer | null; readonly ended: boolean; readonly failed: boolean; kill(): void }
+
+// Below the player and the TUI, as the art and waveform decodes are: a late
+// frame is skipped, a late sound is heard.
+const BACKGROUND_PRIORITY = 10
+
+export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spawn } = {}): Decoder {
+  const { player = 'mpv', spawn = nodeSpawn } = opts
+  const bytes = job.width * job.height * 3
+  // its own process group, so a kill takes ytdl's children too
+  const child = spawn(player, ['--no-config', ...videoArgs(job)], { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
+  if (child.pid)
+    try {
+      os.setPriority(child.pid, BACKGROUND_PRIORITY)
+    } catch {
+      // gone already, or not allowed
+    }
+  const out = child.stdout as Readable
+  let frames = 0
+  let isEnded = false
+  let isKilled = false
+  // read() pulls; this only keeps the stream in paused mode, filling to a frame
+  out.on('readable', () => undefined)
+  out.on('error', () => undefined)
+  child.on('error', () => (isEnded = true))
+  child.on('close', () => (isEnded = true))
+  return {
+    read() {
+      if (isKilled) return null
+      const frame = out.read(bytes) as Buffer | null
+      // the stream's last bytes come whole even when short: not a frame
+      if (!frame || frame.length !== bytes) return null
+      frames++
+      return frame
+    },
+    get ended() {
+      return isEnded
+    },
+    get failed() {
+      return isEnded && frames === 0 && out.readableLength < bytes
+    },
+    kill() {
+      if (isKilled) return
+      isKilled = true
+      try {
+        if (child.pid) process.kill(-child.pid, 'SIGKILL')
+        else child.kill('SIGKILL')
+      } catch {
+        child.kill('SIGKILL')
+      }
+      out.destroy()
+    },
+  }
+}
+
+// The player's position, as the loop reads it: `seconds` now, and `epoch`,
+// which changes at every jump (a seek, the song again) so the loop starts over
+// there. undefined while it isn't known.
+export type Clock = () => { seconds: number; epoch: number } | undefined
+
+type Timers = { every(ms: number, fn: () => void): () => void }
+const realTimers: Timers = {
+  every(ms, fn) {
+    const id = setInterval(fn, ms)
+    return () => clearInterval(id)
+  },
+}
+
+// Further behind than this, the decode starts over at the position rather
+// than decoding its way there.
+const MAX_BEHIND_S = 10
+
+// Shows, at each tick, the frame for the player's position: frames before it
+// are read and dropped, frames after it wait in the pipe. Paused, the clock
+// stands still and so does the picture. A jump, or a decode too far behind,
+// starts a new decode at the position. A decode that ends without a frame
+// calls onFail and the loop stops. Returns the stop.
+export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(frame: Buffer): void; fps: number; onFail(): void; timers?: Timers }): () => void {
+  const { open, clock, show, fps, onFail, timers = realTimers } = o
+  let dec: Decoder | undefined
+  let start = 0
+  let read = 0 // frames read from this decode
+  let epoch = -1
+  let isStopped = false
+  const restart = (at: number) => {
+    dec?.kill()
+    dec = open(at)
+    start = at
+    read = 0
+  }
+  const stop = () => {
+    if (isStopped) return
+    isStopped = true
+    stopTimer()
+    dec?.kill()
+  }
+  const tick = () => {
+    const now = clock()
+    if (!now || isStopped) return
+    if (!dec || now.epoch !== epoch) {
+      epoch = now.epoch
+      return restart(now.seconds)
+    }
+    const want = Math.floor((now.seconds - start) * fps)
+    // behind what is shown (a seek back the clock missed), or far ahead
+    if (want < read - 1 - fps || (read > 0 && want - read > MAX_BEHIND_S * fps)) return restart(now.seconds)
+    let last: Buffer | null = null
+    while (read <= want) {
+      const frame = dec.read()
+      if (!frame) break
+      read++
+      last = frame
+    }
+    if (last) show(last)
+    else if (dec.failed) {
+      stop()
+      onFail()
+    }
+  }
+  // a throw in a timer would take the whole TUI down: the video stops instead
+  const safeTick = () => {
+    try {
+      tick()
+    } catch {
+      stop()
+      onFail()
+    }
+  }
+  const stopTimer = timers.every(Math.max(10, Math.round(1000 / fps)), safeTick)
+  return stop
+}

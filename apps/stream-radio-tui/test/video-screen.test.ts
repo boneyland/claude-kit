@@ -1,0 +1,158 @@
+import { describe, expect, test } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { inflateSync } from 'node:zlib'
+import { placeVirtual, transmitShm } from '../src/gfx/kitty'
+import { parseProbeReply, probeQuery } from '../src/gfx/probe'
+import { frameStrips, kittyGraphics, VIDEO_PTY, VIDEO_SHM } from '../src/gfx/screen'
+import { probeObject, shmRing } from '../src/gfx/shm'
+import { videoTrack } from '../src/ui/Video'
+import { decodeSize } from '../src/media/video'
+import { keyAction, NO_KEY } from '../src/keys'
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'srt-shm-'))
+const ESC_RE = /\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\/g
+const escapes = (s: string) => [...s.matchAll(ESC_RE)].map(m => [m[1], m[2]] as const)
+
+describe('transmitShm', () => {
+  test('names the object in base64, RGB, with its size', () => {
+    expect(transmitShm(301, 4, 2, '/srt-1-0')).toBe(`\x1b_Ga=t,q=2,f=24,t=s,s=4,v=2,S=24,i=301;${Buffer.from('/srt-1-0').toString('base64')}\x1b\\`)
+  })
+})
+
+describe('shmRing', () => {
+  test('writes each object readable by this user alone, and keeps no more than its bytes', () => {
+    const dir = tmp()
+    const ring = shmRing(10, { dir, prefix: 'x-' })
+    const a = ring.put(new Uint8Array(4))
+    const b = ring.put(new Uint8Array(4))
+    expect(fs.statSync(dir + a).mode & 0o777).toBe(0o600)
+    ring.put(new Uint8Array(4)) // 12 bytes: the oldest goes
+    expect(fs.existsSync(dir + a)).toBe(false)
+    expect(fs.existsSync(dir + b)).toBe(true)
+    ring.close()
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+  test('an object the terminal already unlinked is no error', () => {
+    const dir = tmp()
+    const ring = shmRing(4, { dir, prefix: 'x-' })
+    const a = ring.put(new Uint8Array(4))
+    fs.unlinkSync(dir + a)
+    expect(() => ring.put(new Uint8Array(4))).not.toThrow()
+    expect(() => ring.close()).not.toThrow()
+  })
+  test('the probe object is one RGB pixel, and goes when removed', () => {
+    const dir = tmp()
+    const o = probeObject({ dir })!
+    expect(fs.statSync(dir + o.name).size).toBe(3)
+    o.remove()
+    expect(fs.readdirSync(dir)).toEqual([])
+    expect(probeObject({ dir: path.join(dir, 'missing') })).toBeUndefined()
+  })
+})
+
+describe('the shared-memory probe', () => {
+  const OK = '\x1b_Gi=31;OK\x1b\\'
+  const DA1 = '\x1b[?62;22c'
+  test('asks about the object by name only when there is one', () => {
+    expect(probeQuery()).not.toContain('i=32')
+    expect(probeQuery('/srt-1-probe')).toContain(`i=32,s=1,v=1,a=q,t=s,f=24,S=3;${Buffer.from('/srt-1-probe').toString('base64')}`)
+  })
+  test('an OK for it means shared memory', () => {
+    expect(parseProbeReply(OK + '\x1b_Gi=32;OK\x1b\\' + DA1)).toEqual({ kitty: true, shm: true, isDone: true })
+  })
+  test('an error for it, or no answer, means none', () => {
+    expect(parseProbeReply(OK + '\x1b_Gi=32;EBADF:x\x1b\\' + DA1).shm).toBeUndefined()
+    expect(parseProbeReply(OK + DA1).shm).toBeUndefined()
+  })
+})
+
+describe('frames on screen', () => {
+  const frame = { width: 2, height: 4, rows: 2, rgb: new Uint8Array(2 * 4 * 3).map((_, i) => i) }
+  const capture = () => {
+    const out: string[] = []
+    return { out, write: (s: string) => void out.push(s), text: () => out.join('') }
+  }
+  test('frameStrips cuts a frame into one strip per row', () => {
+    const strips = frameStrips(frame)
+    expect(strips.map(s => s.height)).toEqual([2, 2])
+    expect(strips[1].rgb[0]).toBe(12)
+  })
+  test('through shared memory: one object per strip, named on the pty, placed as a row', () => {
+    const dir = tmp()
+    const c = capture()
+    const g = kittyGraphics(c.write, { width: 8, height: 16 }, shmRing(1000, { dir, prefix: 'f-' }))
+    expect(g.video).toBe(VIDEO_SHM)
+    g.frame(301, frame, 5)
+    const parts = escapes(c.text())
+    expect(parts.map(p => p[0])).toEqual(['a=t,q=2,f=24,t=s,s=2,v=2,S=12,i=301', 'a=p,U=1,q=2,i=301,c=5,r=1', 'a=t,q=2,f=24,t=s,s=2,v=2,S=12,i=302', 'a=p,U=1,q=2,i=302,c=5,r=1'])
+    const name = Buffer.from(parts[2][1], 'base64').toString()
+    expect([...fs.readFileSync(dir + name)]).toEqual([...frame.rgb.subarray(12)])
+  })
+  test('a frame whose shared memory cannot be written is passed over', () => {
+    const c = capture()
+    const g = kittyGraphics(c.write, { width: 8, height: 16 }, shmRing(1000, { dir: '/nonexistent-srt', prefix: 'f-' }))
+    expect(() => g.frame(301, frame, 5)).not.toThrow()
+    expect(c.text()).toBe('')
+  })
+  test('through the pty: compressed RGB, and a frame that comes while one compresses is passed over', async () => {
+    const c = capture()
+    const g = kittyGraphics(c.write, { width: 8, height: 16 })
+    expect(g.video).toBe(VIDEO_PTY)
+    g.frame(301, frame, 5)
+    g.frame(301, { ...frame, rgb: new Uint8Array(24).fill(9) }, 5)
+    await new Promise(r => setTimeout(r, 50))
+    const parts = escapes(c.text())
+    expect(parts.filter(p => p[0].startsWith('a=t'))).toHaveLength(2)
+    expect(parts[0][0]).toBe('a=t,q=2,f=24,o=z,s=2,v=2,i=301,m=0')
+    expect([...inflateSync(Buffer.from(parts[0][1], 'base64'))]).toEqual([...frame.rgb.subarray(0, 12)])
+    expect(c.text()).toContain(placeVirtual(302, 5, 1))
+  })
+  test('dropAll deletes the video rows and the objects still alive', () => {
+    const dir = tmp()
+    const c = capture()
+    const g = kittyGraphics(c.write, { width: 8, height: 16 }, shmRing(1000, { dir, prefix: 'f-' }))
+    g.frame(301, frame, 5)
+    c.out.length = 0
+    g.dropAll()
+    expect(c.text()).toContain('i=301')
+    expect(c.text()).toContain('i=302')
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+})
+
+describe('videoTrack', () => {
+  test('a moving-picture track, with its shape', () => {
+    expect(videoTrack([{ type: 'audio' }, { type: 'video', 'demux-w': 1280, 'demux-h': 720 }])).toEqual({ has: true, aspect: 1280 / 720 })
+  })
+  test('a cover image or a still is not a video', () => {
+    expect(videoTrack([{ type: 'audio' }, { type: 'video', albumart: true }])).toEqual({ has: false })
+    expect(videoTrack([{ type: 'video', image: true }])).toEqual({ has: false })
+  })
+  test('a list not there yet is not known', () => {
+    expect(videoTrack([])).toBeUndefined()
+    expect(videoTrack(undefined)).toBeUndefined()
+  })
+})
+
+describe('decodeSize', () => {
+  const cell = { width: 10, height: 20 }
+  test('the box in pixels when it fits the limits', () => {
+    expect(decodeSize(30, 9, cell, VIDEO_SHM)).toEqual({ width: 300, height: 180 })
+  })
+  test('scaled down to the limits, each strip a whole number of pixel rows', () => {
+    const s = decodeSize(80, 22, cell, VIDEO_PTY)
+    expect(s.height % 22).toBe(0)
+    expect(s.width).toBeLessThanOrEqual(VIDEO_PTY.maxWidth)
+    expect(s.height).toBeLessThanOrEqual(VIDEO_PTY.maxHeight)
+    expect(s.width / s.height).toBeCloseTo((80 * 10) / (22 * 20), 1)
+  })
+})
+
+describe('the v key', () => {
+  test('switches video in the list, and types a v in a text line', () => {
+    expect(keyAction('v', NO_KEY, 'list')).toEqual({ kind: 'video' })
+    expect(keyAction('v', NO_KEY, 'filter')).toEqual({ kind: 'lineEdit', edit: { kind: 'insert', text: 'v' } })
+  })
+})

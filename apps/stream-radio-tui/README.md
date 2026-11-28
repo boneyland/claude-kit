@@ -3,7 +3,7 @@
 A full-screen terminal music player for the same mpv the [stream-radio](../../plugins/stream-radio) mod drives. Play a YouTube stream, a file, a folder or a playlist from any terminal, with or without Claude Code.
 
 - **Full mouse support:** everything the keys do, a click does too: pick, drag to reorder, seek, set the volume, open a row's menu ([Mouse](#mouse)).
-- **Pixel graphics:** album art and the song's waveform drawn in pixels in kitty and Ghostty, with braille dots elsewhere ([Pictures](#pictures)).
+- **Pixel graphics:** album art, a video's picture and the song's waveform drawn in pixels in kitty and Ghostty, with braille dots elsewhere ([Pictures](#pictures)).
 - **Files, Queue and Playlists:** browse folders, queue songs and save playlists, with ★ Favourites and Recently played; each tab sorts and filters.
 - **Plays anything mpv can:** local files and folders, `.m3u`/`.pls` playlists and `.cue` sheets, YouTube videos, playlists and live streams, internet radio and HLS (`.m3u8`) streams, and the other sites yt-dlp can read.
 
@@ -63,6 +63,7 @@ The list has three tabs: **Files**, a folder browser to pick songs from, **Queue
 | `G` | Files at the folder of the song playing, the cursor on it |
 | `l` | resume the queue from where it got to (after `x`, or on a fresh start); after `C` `C` it brings the cleared queue back; while it plays, does nothing |
 | `x` | stop; the queue stays, and `Enter` or `l` plays it again |
+| `v` | video on or off: a video's picture in place of its art (see [Video](#video)) |
 | `?` | every key of the tab showing, and what the mouse does; `?`, `Esc` or `q` closes it |
 | `q`, or `Ctrl-C` twice | quit the TUI; the music keeps playing. A single `Ctrl-C` only says to press it again, so a copy habit does not quit (kitty copies with `Ctrl-Shift-C`) |
 
@@ -162,21 +163,35 @@ Pictures need a terminal that speaks the Kitty graphics protocol with its placeh
 
 Waveforms and art are decoded by mpv and kept in `${XDG_CACHE_HOME:-~/.cache}/stream-radio/`, so a song played again shows them at once.
 
+### Video
+
+A video plays its picture in the art's place, in step with the sound: a local video file, or a YouTube video. Songs, radio and a file's cover art are unchanged. `v` switches it off and on, and the `video` setting below sets how it starts.
+
+The picture is decoded by an mpv of the TUI's own, beside the player, and only as far as the player has got: paused, it holds; after a seek it starts again from there. A YouTube video is fetched a second time for it, video alone and at most 360p, so it takes a few seconds to appear (the thumbnail shows meanwhile).
+
+How large and smooth it is depends on how the frames reach the terminal, which the TUI asks when it starts:
+
+- **Through shared memory** (a terminal on the same machine that reads it: kitty does; Ghostty, and Rio from 0.5.29, say they do): up to 640×360 at 24 frames a second. The terminal reads each frame from `/dev/shm`, so the terminal connection carries a few bytes a frame. At most four frames' worth is kept there at a time.
+- **On the terminal connection** (over ssh, or a terminal without shared memory): up to 320×180 at 12 frames a second, compressed.
+
+A video mpv can't decode shows its art instead.
+
 ## Config
 
 Optional, in `${XDG_CONFIG_HOME:-~/.config}/stream-radio/config.json`:
 
 ```json
-{ "volume": 60, "player": "mpv", "androidClient": false, "defaultUrl": "", "graphics": "auto", "mouse": "on", "icons": "auto" }
+{ "volume": 60, "player": "mpv", "androidClient": false, "defaultUrl": "", "graphics": "auto", "mouse": "on", "icons": "auto", "video": "on" }
 ```
 
 | Field | Default | |
 | --- | --- | --- |
 | `volume` | 60 | 0 to 100, where playback starts |
-| `player` | `mpv` | the mpv executable; it also decodes the art and waveforms |
+| `player` | `mpv` | the mpv executable; it also decodes the art, waveforms and video |
 | `androidClient` | `false` | try yt-dlp's android client first (see the [mod's README](../../plugins/stream-radio/README.md#when-youtube-refuses)) |
 | `defaultUrl` | empty | what `l` plays when the queue is empty and nothing cleared can come back |
 | `graphics` | `auto` | album art and a pixel waveform: `auto` asks the terminal, `on` or `off` forces it |
+| `video` | `on` | a video's picture in place of its art (see [Video](#video)); `v` switches it while running |
 | `mouse` | `on` | clicks and the wheel (see Mouse); `off` leaves text selection to the terminal |
 | `icons` | `auto` | the controls' icons: `auto` uses Nerd Font icons in kitty, Ghostty and WezTerm, and in Termux when `~/.termux/font.ttf` is a Nerd Font (v3 or later) with them, and plain shapes elsewhere; `nerd` forces them (your terminal's font has them), `plain` forces the shapes |
 

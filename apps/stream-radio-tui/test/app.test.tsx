@@ -1792,7 +1792,7 @@ describe('mouse seek', () => {
 
 describe('the key list', () => {
   test('? shows every key and what the mouse does in place of the list and pane; Esc, ? or q closes it', async () => {
-    const { press, lines } = await show(100, PLAYING, '', '', { rows: 56 })
+    const { press, lines } = await show(100, PLAYING, '', '', { rows: 58 })
     for (const close of [ESC, '?', 'q']) {
       await press('?')
       const all = lines().join('\n')
@@ -1849,10 +1849,10 @@ describe('the key list', () => {
     const { press, lines } = await show(100, PLAYING, '', '', { rows: 16 })
     await press('?')
     expect(lines().join('\n')).not.toContain('Shift-drag')
-    await press(...Array(40).fill('j'))
+    await press(...Array(50).fill('j'))
     expect(lines().join('\n')).toContain('Shift-drag')
     expect(lines().join('\n')).not.toContain('Keys')
-    await press(...Array(40).fill('k'))
+    await press(...Array(50).fill('k'))
     expect(lines().join('\n')).toContain('Keys')
   })
 })

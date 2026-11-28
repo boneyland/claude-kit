@@ -6,6 +6,8 @@ import { resumable } from '@core/player'
 import type { View } from './hooks'
 import { Waveform, WAVEFORM_ROWS } from './Waveform'
 import { Art } from './Art'
+import { Video } from './Video'
+import type { Clock } from '../media/video'
 import type { ArtState } from './hooks'
 import type { Graphics } from '../gfx/screen'
 import type { Wave } from '../media/peaks'
@@ -33,7 +35,9 @@ export function progress(elapsed: number, duration: number, width: number): stri
 // The wide layout's pane, a column of its own: its height, the song's tags,
 // and its waveform when there is one.
 // With `pixels`, the art at the top and the waveform in pixels.
-export type Full = { height: number; tags: { artist: string; album: string }; peaks?: Wave; pixels?: { graphics: Graphics; art: ArtState } }
+// With `video`, the playing thing's video in the art's place (the art until its first frame).
+export type Full = { height: number; tags: { artist: string; album: string }; peaks?: Wave; pixels?: { graphics: Graphics; art: ArtState; video?: VideoOn } }
+export type VideoOn = { target: string; aspect: number; clock: Clock; player?: string; client?: string; onFail(): void }
 
 // Title, second line, tags, controls, settings: what the art leaves room for.
 const DETAIL_ROWS = 5
@@ -94,7 +98,7 @@ function Column({ view, duration, width, full, second, time, isFavourite, onActi
   const artRows = full.height - DETAIL_ROWS - WAVEFORM_ROWS
   return (
     <Box flexDirection="column" width={width} height={full.height}>
-      {pixels && artRows >= MIN_ART_ROWS ? <Art art={pixels.art} cols={width} rows={artRows} graphics={pixels.graphics} /> : null}
+      {pixels && artRows >= MIN_ART_ROWS ? <Picture pixels={pixels} cols={width} rows={artRows} /> : null}
       <Title playing={playing} isPaused={isPaused} isFavourite={isFavourite} onAction={onAction} />
       <Text dimColor wrap="truncate-end">
         {second || ' '}
@@ -116,6 +120,14 @@ function Column({ view, duration, width, full, second, time, isFavourite, onActi
       )}
     </Box>
   )
+}
+
+// The art, or the video with the art until its first frame.
+function Picture({ pixels, cols, rows }: { pixels: NonNullable<Full['pixels']>; cols: number; rows: number }) {
+  const art = <Art art={pixels.art} cols={cols} rows={rows} graphics={pixels.graphics} />
+  const v = pixels.video
+  if (!v) return art
+  return <Video key={v.target} graphics={pixels.graphics} cols={cols} rows={rows} target={v.target} aspect={v.aspect} clock={v.clock} player={v.player} client={v.client} onFail={v.onFail} waiting={art} />
 }
 
 // What plays, with ▶ or ⏸ and then ★ before it: ★ when it is a favourite, a

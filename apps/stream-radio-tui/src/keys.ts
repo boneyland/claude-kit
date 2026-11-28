@@ -39,6 +39,8 @@ export type Action =
   | { kind: 'interrupt' }
   | { kind: 'help' }
   | { kind: 'closeHelp' }
+  // a video's picture in the art panel, on or off
+  | { kind: 'video' }
   // in a text mode: the line being typed, at its cursor
   | { kind: 'lineEdit'; edit: Edit }
   | { kind: 'submit' }
@@ -108,6 +110,7 @@ const LETTERS: Record<string, Action> = {
   o: { kind: 'openMode' },
   l: { kind: 'last' },
   x: { kind: 'stop' },
+  v: { kind: 'video' },
   q: { kind: 'quit' },
   '?': { kind: 'help' },
 }
