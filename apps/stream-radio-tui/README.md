@@ -171,7 +171,7 @@ The picture is decoded by an mpv of the TUI's own, beside the player, and only a
 
 How large and smooth it is depends on how the frames reach the terminal, which the TUI asks when it starts:
 
-- **Through shared memory** (a terminal on the same machine that reads it: kitty does; Ghostty, and Rio from 0.5.29, say they do): up to 640×360 at 24 frames a second. The terminal reads each frame from `/dev/shm`, so the terminal connection carries a few bytes a frame. At most four frames' worth is kept there at a time.
+- **Through shared memory** (a terminal on the same machine that reads it: kitty does; Ghostty, and Rio from 0.5.29, say they do): up to 640×360 at 30 frames a second. The terminal reads each frame from `/dev/shm`, so the terminal connection carries a few bytes a frame. At most four frames' worth is kept there at a time.
 - **On the terminal connection** (over ssh, or a terminal without shared memory): up to 320×180 at 12 frames a second, compressed.
 
 A video mpv can't decode shows its art instead.

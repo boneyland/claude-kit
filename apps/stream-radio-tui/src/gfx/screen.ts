@@ -9,7 +9,7 @@ import { MOUSE_OFF } from '../mouse/sgr'
 // nothing, or compressed on the pty (a terminal elsewhere, over ssh), smaller
 // and slower so a frame stays tens of KB.
 export type VideoLimits = { via: 'shm' | 'pty'; maxWidth: number; maxHeight: number; fps: number }
-export const VIDEO_SHM: VideoLimits = { via: 'shm', maxWidth: 640, maxHeight: 360, fps: 24 }
+export const VIDEO_SHM: VideoLimits = { via: 'shm', maxWidth: 640, maxHeight: 360, fps: 30 }
 export const VIDEO_PTY: VideoLimits = { via: 'pty', maxWidth: 320, maxHeight: 180, fps: 12 }
 
 // One video frame, RGB, to show as `rows` strips (one per row of cells).
