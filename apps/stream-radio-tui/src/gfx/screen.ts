@@ -45,7 +45,24 @@ export type Graphics = {
 // part-way through one and show rows of two frames at once. Synchronized
 // output (mode 2026) holds the repaint until the frame is whole; a terminal
 // without it ignores the mode.
-const whole = (s: string) => `\x1b[?2026h${s}\x1b[?2026l`
+export const whole = (s: string) => `\x1b[?2026h${s}\x1b[?2026l`
+
+// `stdout` with each write wrapped in synchronized output, for Ink. Ink
+// erases every line and writes the whole screen again at each render (a
+// second's tick of the progress bar is one); a terminal that repaints
+// part-way through blanks the rows still to come, the pictures' among them,
+// and a video stutters. Everything else is stdout's own.
+export function syncedStdout(stdout: NodeJS.WriteStream): NodeJS.WriteStream {
+  const write = (chunk: unknown, ...rest: unknown[]) =>
+    (stdout.write as (...a: unknown[]) => boolean)(typeof chunk === 'string' && chunk ? whole(chunk) : chunk, ...rest)
+  return new Proxy(stdout, {
+    get(target, key) {
+      if (key === 'write') return write
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
 
 const deflated = (rgba: Uint8Array) =>
   new Promise<Buffer>((resolve, reject) => deflate(rgba, (error, out) => (error ? reject(error) : resolve(out))))

@@ -5,7 +5,8 @@ import path from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { placeVirtual, transmitShm } from '../src/gfx/kitty'
 import { parseProbeReply, probeQuery } from '../src/gfx/probe'
-import { frameStrips, kittyGraphics, VIDEO_PTY, VIDEO_SHM } from '../src/gfx/screen'
+import { frameStrips, kittyGraphics, syncedStdout, VIDEO_PTY, VIDEO_SHM } from '../src/gfx/screen'
+import { EventEmitter } from 'node:events'
 import { probeObject, shmRing } from '../src/gfx/shm'
 import { videoTrack } from '../src/ui/Video'
 import { decodeSize } from '../src/media/video'
@@ -132,6 +133,22 @@ describe('frames on screen', () => {
     expect(c.text()).toContain('i=301')
     expect(c.text()).toContain('i=302')
     expect(fs.readdirSync(dir)).toEqual([])
+  })
+})
+
+describe('syncedStdout', () => {
+  test("wraps each of Ink's writes in synchronized output, and is stdout otherwise", () => {
+    const written: unknown[] = []
+    const fake = Object.assign(new EventEmitter(), { columns: 120, rows: 34, isTTY: true, write: (s: unknown) => (written.push(s), true) }) as unknown as NodeJS.WriteStream
+    const out = syncedStdout(fake)
+    out.write('screen')
+    expect(written).toEqual(['\x1b[?2026hscreen\x1b[?2026l'])
+    expect(out.columns).toBe(120)
+    expect(out.rows).toBe(34)
+    let resized = 0
+    out.on('resize', () => resized++)
+    fake.emit('resize')
+    expect(resized).toBe(1)
   })
 })
 

@@ -7,7 +7,7 @@ import { usage } from './help'
 import { iconsFor, IconsContext } from './ui/icons'
 import { termuxFontHasIcons } from './fonts'
 import { nodeMedia } from './media'
-import { kittyGraphics, leaveScreen, VIDEO_SHM, type Graphics } from './gfx/screen'
+import { kittyGraphics, leaveScreen, syncedStdout, VIDEO_SHM, type Graphics } from './gfx/screen'
 import { probeObject, shmRing } from './gfx/shm'
 import { mouseInput } from './mouse/input'
 import { MOUSE_OFF, MOUSE_ON } from './mouse/sgr'
@@ -67,7 +67,7 @@ async function main(argv: string[]) {
     <IconsContext.Provider value={icons}>
       <App session={session} subscribe={subscribe} media={nodeMedia(process.env, session.config.player)} graphics={graphics} mouse={input?.subscribe} />
     </IconsContext.Provider>,
-    { exitOnCtrlC: false, stdin: input?.stdin ?? process.stdin },
+    { exitOnCtrlC: false, stdin: input?.stdin ?? process.stdin, stdout: syncedStdout(process.stdout) },
   )
   // Lets go of the player (it plays on), puts the terminal back, and goes.
   const bail = (code: number, error?: unknown) => {
