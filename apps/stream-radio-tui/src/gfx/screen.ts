@@ -41,6 +41,12 @@ export type Graphics = {
   frame(firstId: number, frame: Frame, cols: number): void
 }
 
+// A frame is a strip image per row: without this, a terminal can repaint
+// part-way through one and show rows of two frames at once. Synchronized
+// output (mode 2026) holds the repaint until the frame is whole; a terminal
+// without it ignores the mode.
+const whole = (s: string) => `\x1b[?2026h${s}\x1b[?2026l`
+
 const deflated = (rgba: Uint8Array) =>
   new Promise<Buffer>((resolve, reject) => deflate(rgba, (error, out) => (error ? reject(error) : resolve(out))))
 
@@ -82,7 +88,7 @@ export function kittyGraphics(write: (s: string) => void, cell: Cell, shm?: ShmR
           // /dev/shm full or gone: this frame is passed over
           return
         }
-        write(out)
+        write(whole(out))
         return shownNow(firstId, strips.length)
       }
       if (isPacking) return
@@ -92,7 +98,7 @@ export function kittyGraphics(write: (s: string) => void, cell: Cell, shm?: ShmR
       Promise.all(strips.map(s => deflated(s.rgb)))
         .then(packed => {
           if (latest.get(firstId) !== call) return
-          write(strips.map((s, i) => transmitDeflated(firstId + i, frame.width, s.height, packed[i], 24) + placeVirtual(firstId + i, cols, 1)).join(''))
+          write(whole(strips.map((s, i) => transmitDeflated(firstId + i, frame.width, s.height, packed[i], 24) + placeVirtual(firstId + i, cols, 1)).join('')))
           shownNow(firstId, strips.length)
         })
         .catch(() => undefined)

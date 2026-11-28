@@ -90,6 +90,19 @@ describe('frames on screen', () => {
     const name = Buffer.from(parts[2][1], 'base64').toString()
     expect([...fs.readFileSync(dir + name)]).toEqual([...frame.rgb.subarray(12)])
   })
+  test('each frame is written whole, inside synchronized output', async () => {
+    const c = capture()
+    const g = kittyGraphics(c.write, { width: 8, height: 16 }, shmRing(1000, { dir: tmp(), prefix: 'f-' }))
+    g.frame(301, frame, 5)
+    const p = capture()
+    const gp = kittyGraphics(p.write, { width: 8, height: 16 })
+    gp.frame(301, frame, 5)
+    await new Promise(r => setTimeout(r, 50))
+    for (const out of [c.out[0], p.out[0]]) {
+      expect(out.startsWith('\x1b[?2026h')).toBe(true)
+      expect(out.endsWith('\x1b[?2026l')).toBe(true)
+    }
+  })
   test('a frame whose shared memory cannot be written is passed over', () => {
     const c = capture()
     const g = kittyGraphics(c.write, { width: 8, height: 16 }, shmRing(1000, { dir: '/nonexistent-srt', prefix: 'f-' }))
