@@ -15,7 +15,7 @@ describe('videoArgs', () => {
     expect(args).toContain('--start=12.500')
     expect(args).toContain('--hr-seek=yes')
     expect(args).toContain('--ytdl=no')
-    expect(args).toContain('--vf=lavfi=[fps=10,scale=4:2:force_original_aspect_ratio=decrease,pad=4:2:-1:-1,format=rgb24]')
+    expect(args.find(a => a.startsWith('--vf=lavfi=[fps=10,scale='))).toMatch(/,pad=4:2:-1:-1,format=rgb24\]$/)
     expect(args.slice(-2)).toEqual(['--', '/m/clip.mp4'])
   })
   test('a URL goes through ytdl for a small video-only format, with the client asked for', () => {
@@ -171,6 +171,43 @@ describe('openDecoder against the real mpv', () => {
       return false
     }
   })()
+  // the picture's extent in a frame: columns and rows with anything not black
+  const extent = (f: Buffer, w: number, h: number) => {
+    const lit = (x: number, y: number) => f[(y * w + x) * 3] + f[(y * w + x) * 3 + 1] + f[(y * w + x) * 3 + 2] > 60
+    const cols = [...Array(w).keys()].filter(x => [...Array(h).keys()].some(y => lit(x, y))).length
+    const rows = [...Array(h).keys()].filter(y => [...Array(w).keys()].some(x => lit(x, y))).length
+    return { cols, rows }
+  }
+  const firstFrame = async (clip: string, width: number, height: number) => {
+    const d = openDecoder({ target: clip, start: 0, width, height, fps: 10 })
+    const deadline = Date.now() + 10_000
+    for (;;) {
+      const f = d.read()
+      if (f || d.ended || Date.now() > deadline) return d.kill(), f
+      await new Promise(r => setTimeout(r, 10))
+    }
+  }
+  test.runIf(mpv && ffmpeg)('a picture near the box shape fills it, cropped; one far off keeps bars; non-square pixels count', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'srt-fill-'))
+    const make = (name: string, size: string, vf = 'null') => {
+      const p = path.join(dir, name)
+      execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', `color=white:size=${size}:rate=10:duration=1`, '-vf', vf, '-pix_fmt', 'yuv420p', p])
+      return p
+    }
+    const wide = make('wide.mp4', '1280x720')
+    const square = make('square.mp4', '640x480')
+    const dvd = make('dvd.mp4', '720x480', 'setsar=32/27')
+    try {
+      // a 16:9 picture in a box a little wider than 16:9 (whole rows of cells)
+      expect(extent((await firstFrame(wide, 126, 68))!, 126, 68)).toEqual({ cols: 126, rows: 68 })
+      // 4:3 in that box: bars at the sides, nothing cut
+      expect(extent((await firstFrame(square, 126, 68))!, 126, 68)).toEqual({ cols: 90, rows: 68 })
+      // 720×480 shown as 16:9 fills it too
+      expect(extent((await firstFrame(dvd, 126, 68))!, 126, 68)).toEqual({ cols: 126, rows: 68 })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
   test.runIf(mpv && ffmpeg)('decodes a clip into whole frames of the size asked', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'srt-video-'))
     const clip = path.join(dir, 'clip.mp4')

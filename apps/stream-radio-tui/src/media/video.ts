@@ -11,8 +11,7 @@ import type { VideoLimits } from '../gfx/screen'
 // the frame for the player's position and no further, so mpv waits on the
 // pipe and the memory held is a frame or two, however long the video.
 
-// What decodes, from where, into a width × height box (the picture fitted
-// inside, black bars around it), `fps` frames a second.
+// What decodes, from where, into a width × height box, `fps` frames a second.
 export type VideoJob = { target: string; start: number; width: number; height: number; fps: number; client?: string }
 
 // The YouTube format to decode: video alone (the player has the sound), no
@@ -20,6 +19,30 @@ export type VideoJob = { target: string; start: number; width: number; height: n
 const ytdlFormat = (height: number) => {
   const cap = height <= 240 ? 240 : 360
   return `bv*[height<=${cap}]/b[height<=${cap}]/wv*/w`
+}
+
+// How near the picture's shape must be to the box's for it to fill the box,
+// its edges cropped as the art's are. The box is whole rows of cells, so it
+// is seldom the picture's exact shape; bars there would draw the video a row
+// or so smaller than the art before it. A shape further off (a 4:3 video in
+// a 16:9 box) is fitted inside with bars, so nothing that matters is cut.
+const FILL_WITHIN = 0.12
+
+// The picture scaled to fill or fit width × height by its display shape
+// (dar: square pixels or not), cropped to the box, padded to it.
+export function frameFilter(width: number, height: number, fps: number): string {
+  const box = (width / height).toFixed(6)
+  // by height: filling a box narrower than the picture, or fitting one wider
+  const byHeight = `eq(lt(abs(dar-${box})/${box}\,${FILL_WITHIN})\,gt(dar\,${box}))`
+  const even = (e: string) => `trunc(${e}/2)*2`
+  return [
+    `fps=${fps}`,
+    `scale=w='${even(`if(${byHeight}\,${height}*dar\,${width})`)}':h='${even(`if(${byHeight}\,${height}\,${width}/dar)`)}'`,
+    'setsar=1',
+    `crop='min(iw\,${width})':'min(ih\,${height})'`,
+    `pad=${width}:${height}:-1:-1`,
+    'format=rgb24',
+  ].join(',')
 }
 
 export function videoArgs(job: VideoJob): string[] {
@@ -33,7 +56,7 @@ export function videoArgs(job: VideoJob): string[] {
     `--start=${Math.max(0, start).toFixed(3)}`,
     ...(isUrl ? ['--ytdl=yes', `--ytdl-format=${ytdlFormat(height)}`] : ['--ytdl=no']),
     ...(client ? [`--ytdl-raw-options-append=extractor-args=youtube:player_client=${client}`] : []),
-    `--vf=lavfi=[fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:-1:-1,format=rgb24]`,
+    `--vf=lavfi=[${frameFilter(width, height, fps)}]`,
     '--o=-',
     '--of=rawvideo',
     '--ovc=rawvideo',

@@ -17,7 +17,7 @@ export type VideoTrack = { has: false } | { has: true; aspect: number }
 // can't say: what nearly every one is.
 const YOUTUBE_ASPECT = 16 / 9
 
-type MpvTrack = { type?: unknown; albumart?: unknown; image?: unknown; 'demux-w'?: unknown; 'demux-h'?: unknown }
+type MpvTrack = { type?: unknown; albumart?: unknown; image?: unknown; 'demux-w'?: unknown; 'demux-h'?: unknown; 'demux-par'?: unknown }
 
 // The first track of mpv's track-list that is moving pictures: not a cover
 // image (albumart), not a still. undefined when there is none.
@@ -25,8 +25,10 @@ export function videoTrack(list: unknown): VideoTrack | undefined {
   if (!Array.isArray(list) || list.length === 0) return undefined
   const t = (list as MpvTrack[]).find(t => t?.type === 'video' && t.albumart !== true && t.image !== true)
   if (!t) return { has: false }
-  const [w, h] = [t['demux-w'], t['demux-h']]
-  return { has: true, aspect: typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0 ? w / h : YOUTUBE_ASPECT }
+  const [w, h, par] = [t['demux-w'], t['demux-h'], t['demux-par']]
+  if (!(typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0)) return { has: true, aspect: YOUTUBE_ASPECT }
+  // its shape on screen: pixels that aren't square (a DVD's) stretch it
+  return { has: true, aspect: (w / h) * (typeof par === 'number' && par > 0 ? par : 1) }
 }
 
 // Whether what plays has a video, asked of the player once per title: a

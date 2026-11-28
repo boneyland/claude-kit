@@ -156,6 +156,9 @@ describe('videoTrack', () => {
   test('a moving-picture track, with its shape', () => {
     expect(videoTrack([{ type: 'audio' }, { type: 'video', 'demux-w': 1280, 'demux-h': 720 }])).toEqual({ has: true, aspect: 1280 / 720 })
   })
+  test('pixels that are not square change its shape', () => {
+    expect(videoTrack([{ type: 'video', 'demux-w': 720, 'demux-h': 480, 'demux-par': 32 / 27 }])).toEqual({ has: true, aspect: 16 / 9 })
+  })
   test('a cover image or a still is not a video', () => {
     expect(videoTrack([{ type: 'audio' }, { type: 'video', albumart: true }])).toEqual({ has: false })
     expect(videoTrack([{ type: 'video', image: true }])).toEqual({ has: false })
