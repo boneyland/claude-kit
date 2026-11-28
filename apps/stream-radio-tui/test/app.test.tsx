@@ -935,6 +935,38 @@ describe('files', () => {
     await vi.waitFor(() => expect(lines().join('\n')).toContain('new.mp3'))
   })
 
+  // the tree, with lists of its own to add to
+  const growing = () => ({ ...TREE, '/h/Music': [...TREE['/h/Music']!], '/h/Music/Album': [...TREE['/h/Music/Album']!] })
+  test.each([
+    ['F5', '\x1b[15~'],
+    ['Ctrl-R', '\x12'],
+  ])('%s reads the folder and the open folders again', async (_name, seq) => {
+    const tree = growing()
+    const { lines, press, click, where } = await showFiles({}, tree)
+    await vi.waitFor(() => expect(lines().join('\n')).toContain('Album/'))
+    const album = where('Album/')
+    await click(album.x, album.y)
+    await vi.waitFor(() => expect(lines().join('\n')).toContain('01 One'))
+    tree['/h/Music'].push({ name: 'new.mp3', kind: 'file' })
+    tree['/h/Music/Album'].push({ name: '03 Three.flac', kind: 'file' })
+    tree['/h/Music/Album'] = tree['/h/Music/Album'].filter(e => e.name !== '02 Two.flac')
+    await press(seq)
+    await vi.waitFor(() => expect(lines().join('\n')).toContain('new.mp3'))
+    await vi.waitFor(() => expect(lines().join('\n')).toContain('03 Three'))
+    expect(lines().join('\n')).not.toContain('02 Two')
+    expect(heading(lines())).toContain('~/Music')
+  })
+
+  test('back on the Files tab from another, its folders are read again', async () => {
+    const tree = growing()
+    const { lines, press } = await showFiles({}, tree)
+    await vi.waitFor(() => expect(lines().join('\n')).toContain('loose.mp3'))
+    await press('\t')
+    tree['/h/Music'].push({ name: 'new.mp3', kind: 'file' })
+    await press('\x1b[Z')
+    await vi.waitFor(() => expect(lines().join('\n')).toContain('new.mp3'))
+  })
+
   test("G opens Files at the playing song's folder, the cursor on it", async () => {
     const song = '/h/Music/Album/02 Two.flac'
     const playing: Partial<PlayerKeys> = {

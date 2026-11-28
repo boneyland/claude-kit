@@ -65,6 +65,8 @@ export type Action =
   | { kind: 'folderUp' }
   // Files, at the folder of the song playing
   | { kind: 'goPlaying' }
+  // Files: read its folder and the open ones again
+  | { kind: 'refresh' }
   // the cursor's row's menu
   | { kind: 'menu' }
   // Playlists, from a list's menu (`name`: the list it was opened on, so a
@@ -128,11 +130,11 @@ export const NO_KEY: Key = {
   meta: false,
 }
 
-// Ink's Key, with the Home and End keys its useInput leaves out (homeEnd reads them).
-export type Keys = Key & { home?: boolean; end?: boolean }
+// Ink's Key, with the Home, End and F5 keys its useInput leaves out (rawKey reads them).
+export type Keys = Key & { home?: boolean; end?: boolean; f5?: boolean }
 
-// What terminals send for Home and End, unmodified (xterm, VT220, rxvt).
-const HOME_END: Record<string, 'home' | 'end'> = {
+// What terminals send for Home, End and F5, unmodified (xterm, VT220, rxvt; F5 from libuv's Cygwin too).
+const RAW_KEYS: Record<string, 'home' | 'end' | 'f5'> = {
   '\x1b[H': 'home',
   '\x1bOH': 'home',
   '\x1b[1~': 'home',
@@ -141,9 +143,11 @@ const HOME_END: Record<string, 'home' | 'end'> = {
   '\x1bOF': 'end',
   '\x1b[4~': 'end',
   '\x1b[8~': 'end',
+  '\x1b[15~': 'f5',
+  '\x1b[[E': 'f5',
 }
-// Whether a read from the terminal is the Home or End key; undefined for anything else.
-export const homeEnd = (data: string | Buffer): 'home' | 'end' | undefined => HOME_END[String(data)]
+// Whether a read from the terminal is the Home, End or F5 key; undefined for anything else.
+export const rawKey = (data: string | Buffer): 'home' | 'end' | 'f5' | undefined => RAW_KEYS[String(data)]
 
 // A key that edits the line being typed.
 const CTRL_EDITS: Record<string, Edit> = {
@@ -213,6 +217,7 @@ export function keyAction(input: string, key: Keys, mode: Mode, ctx: KeyContext 
   if (isPlain && input === 'P') return { kind: 'addToList' }
   if (isPlain && !isQueue && input === 'U') return { kind: 'folderUp' }
   if (isPlain && input === 'G') return { kind: 'goPlaying' }
+  if (key.f5 || (key.ctrl && input === 'r')) return ctx.tab === 'files' ? { kind: 'refresh' } : null
   if (isPlain && input === 'S') return { kind: 'sortNext' }
   if (isPlain && input === 'R') return { kind: 'sortReverse' }
   if (isPlain && isQueue && input === 'C') return { kind: 'clearQueue' }

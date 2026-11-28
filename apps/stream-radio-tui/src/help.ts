@@ -48,6 +48,7 @@ export const FILES_KEY_HELP: [string, string][] = [
   ['a', 'add to queue: the picked rows, or this one'],
   ['A', 'play next: the same, after the song playing'],
   ['R', 'sort the other way round'],
+  ['F5  Ctrl-R', 'read the folders again, for songs added or deleted since (switching to Files does too)'],
 ]
 
 export const PLAYLISTS_KEY_HELP: [string, string][] = [

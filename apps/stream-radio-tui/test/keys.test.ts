@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { Key } from 'ink'
-import { homeEnd, keyAction, type Action, type Keys, type Mode } from '../src/keys'
+import { keyAction, rawKey, type Action, type Keys, type Mode } from '../src/keys'
 import type { Edit } from '../src/ui/lineEdit'
 
 const NONE: Key = {
@@ -214,7 +214,7 @@ describe('chords are not letters', () => {
 })
 
 
-describe('homeEnd', () => {
+describe('rawKey', () => {
   test.each([
     ['\x1b[H', 'home'],
     ['\x1bOH', 'home'],
@@ -224,11 +224,32 @@ describe('homeEnd', () => {
     ['\x1bOF', 'end'],
     ['\x1b[4~', 'end'],
     ['\x1b[8~', 'end'],
+    ['\x1b[15~', 'f5'],
+    ['\x1b[[E', 'f5'],
   ])('%j is %s', (seq, name) => {
-    expect(homeEnd(seq)).toBe(name)
-    expect(homeEnd(Buffer.from(seq))).toBe(name)
+    expect(rawKey(seq)).toBe(name)
+    expect(rawKey(Buffer.from(seq))).toBe(name)
   })
-  test('anything else is neither', () => {
-    for (const seq of ['H', '\x1b[A', '\x1b[5~', '\x1b[1;5H', '\x1b[H\x1b[H']) expect(homeEnd(seq)).toBeUndefined()
+  test('anything else is none of them', () => {
+    for (const seq of ['H', '\x1b[A', '\x1b[5~', '\x1b[1;5H', '\x1b[H\x1b[H', '\x1b[17~', '\x1b[15;5~']) expect(rawKey(seq)).toBeUndefined()
+  })
+})
+
+describe('refresh', () => {
+  test('F5 and Ctrl-R read the Files tab\'s folders again', () => {
+    const FILES = { tab: 'files' as const, hasPick: false }
+    expect(keyAction('', key({ f5: true }), 'list', FILES)).toEqual({ kind: 'refresh' })
+    expect(keyAction('r', key({ ctrl: true }), 'list', FILES)).toEqual({ kind: 'refresh' })
+    expect(keyAction('r', key({ ctrl: true }), 'list', { tab: 'files', hasPick: true })).toEqual({ kind: 'refresh' })
+  })
+  test('on the other tabs, and while typing, they mean nothing', () => {
+    for (const tab of ['queue', 'playlists'] as const) {
+      expect(keyAction('', key({ f5: true }), 'list', { tab, hasPick: false })).toBeNull()
+      expect(keyAction('r', key({ ctrl: true }), 'list', { tab, hasPick: false })).toBeNull()
+    }
+    for (const mode of ['filter', 'open'] as const) {
+      expect(keyAction('', key({ f5: true }), mode, { tab: 'files', hasPick: false })).toBeNull()
+      expect(keyAction('r', key({ ctrl: true }), mode, { tab: 'files', hasPick: false })).toBeNull()
+    }
   })
 })

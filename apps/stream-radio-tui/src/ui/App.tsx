@@ -10,7 +10,7 @@ import { keyAction, NO_KEY, type Action, type Keys, type LibraryOn, type Mode } 
 import type { Session } from '../session'
 import { Help, helpTop } from './Help'
 import { Hints } from './Hints'
-import { tilde, trackOf, useArt, useDuration, useHome, usePeaks, usePlayer, useRefState, useSettling, useSize, useTags, useHomeEnd, Settling, type View } from './hooks'
+import { tilde, trackOf, useArt, useDuration, useHome, usePeaks, usePlayer, useRefState, useSettling, useSize, useTags, useRawKeys, Settling, type View } from './hooks'
 import type { Media } from '../media'
 import type { MouseSource } from '../mouse/sgr'
 import { MouseProvider, type Hit } from '../mouse/Clickable'
@@ -83,7 +83,9 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   // Queue when there is something in it, else Files
   const [tabRef, setTabState] = useRefState<Tab>(view.queue.kind !== 'none' ? 'queue' : 'files')
   // Another tab leaves a line being typed: each tab's filter is its own.
+  // Back on Files, its folders are read again, for songs added or deleted meanwhile.
   const setTab = (t: Tab) => {
+    if (t === 'files' && tabRef.current !== 'files') files.refresh()
     if (t !== tabRef.current && ['filter', 'name', 'open'].includes(modeRef.current)) {
       closeChecklist()
       setMode('list')
@@ -526,6 +528,8 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
         setTab('files')
         return files.reveal(file)
       }
+      case 'refresh':
+        return files.refresh()
       case 'shutFolder':
       case 'openFolder':
         if (!isQueueTab() && fileRow?.kind === 'dir') files.setOpen(fileRow.path, a.kind === 'openFolder')
@@ -622,7 +626,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
     if (a) handle(a)
   }
   useInput(onKey)
-  useHomeEnd(k => onKey('', { ...NO_KEY, [k]: true }))
+  useRawKeys(k => onKey('', { ...NO_KEY, [k]: true }))
 
   const sideWidth = isWide ? Math.max(28, Math.floor(columns * 0.35)) : columns
   const listWidth = isWide ? columns - sideWidth : columns

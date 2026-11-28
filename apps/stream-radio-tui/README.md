@@ -86,6 +86,7 @@ Click the heading's location to edit it in place, the cursor where you clicked. 
 | `A` | play next: add after the song playing |
 | `S` | sort files by name, date modified, artist or album artist (folders stay first, by name) |
 | `R` | the same sort the other way round, folders too when by name (also the `↓` / `↑` after `sort:` on the tab row) |
+| `F5` `Ctrl-R` | read the folder and the open folders again, for songs added or deleted since; switching to Files does this too |
 
 Files never starts, stops or skips music while something plays. Adding while nothing plays starts the queue. A folder adds every song in it, through its subfolders.
 

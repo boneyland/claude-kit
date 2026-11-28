@@ -39,6 +39,8 @@ export type Files = {
   goUp(): void
   // the folder holding `file`, the cursor on it once the folder is read
   reveal(file: string): void
+  // the root and the open folders under it read again, their rows shown meanwhile
+  refresh(): void
   // isOpen: undefined flips it
   setOpen(path: string, isOpen?: boolean): void
   // a typed path or URL: '' when it became the root, else why not.
@@ -216,6 +218,13 @@ export function useFiles(h: Host, book: TagBook): Files {
     reveal: file => {
       revealing.current = file
       setRoot(parentOf(file))
+    },
+    refresh: () => {
+      const root = rootRef.current
+      if (!root) return
+      load(root)
+      const under = root === '/' ? '/' : `${root}/`
+      for (const path of openRef.current) if (path.startsWith(under)) load(path)
     },
     setOpen: (path, isOpen) => {
       const open = new Set(openRef.current)

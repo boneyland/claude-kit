@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useReducer, useRef, useState, type MutableRefObject } from 'react'
 import { useStdin, useStdout } from 'ink'
-import { homeEnd } from '../keys'
+import { rawKey } from '../keys'
 import type { Host, PlayerKeys } from '@core/host'
 import { mpv } from '@core/player'
 import { metaValue } from '@core/nowplaying'
@@ -213,15 +213,15 @@ export function useArt(media: Media | undefined, track: { file?: string; url?: s
   return { state: 'loading' }
 }
 
-// Calls `fn` at each Home or End key. Ink's useInput reads both as no key at
-// all, so this reads what the terminal sent from the same stream useInput does.
-export function useHomeEnd(fn: (k: 'home' | 'end') => void) {
+// Calls `fn` at each Home, End or F5 key. Ink's useInput reads them as no key
+// at all, so this reads what the terminal sent from the same stream useInput does.
+export function useRawKeys(fn: (k: 'home' | 'end' | 'f5') => void) {
   const { internal_eventEmitter: events } = useStdin()
   const latest = useRef(fn)
   latest.current = fn
   useEffect(() => {
     const onInput = (data: string | Buffer) => {
-      const k = homeEnd(data)
+      const k = rawKey(data)
       if (k) latest.current(k)
     }
     events?.on('input', onInput)
