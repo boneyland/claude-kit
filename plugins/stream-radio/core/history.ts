@@ -1,5 +1,6 @@
 // The play history's recorder: a Lua script mpv runs (launch() hands it over
 // with --script), so a song is recorded whichever program, if any, is open.
+// It also lets a video with no sound play (see the end of the script).
 // It appends one JSON line per play to history.jsonl: { at, path, title,
 // artist?, duration? }, `at` the unix seconds the play started.
 import type { Host } from './host'
@@ -138,6 +139,20 @@ mp.add_periodic_timer(1, function()
   seen = pos
   note()
   if play.played >= o.min then record() end
+end)
+
+-- The player plays sound only (--no-video). A video with no sound would then
+-- have nothing to play and be skipped, so for that file its picture plays,
+-- to --vo=null: nothing shows, but it plays its length, and a program
+-- drawing the picture itself can follow it. Set per file, so the next file
+-- with sound goes back to sound only.
+mp.add_hook('on_preloaded', 50, function()
+  local sound, picture = false, false
+  for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+    if t.type == 'audio' then sound = true end
+    if t.type == 'video' and not t.image and not t.albumart then picture = true end
+  end
+  mp.set_property('vid', (picture and not sound) and 'auto' or 'no')
 end)
 
 count = count_lines()

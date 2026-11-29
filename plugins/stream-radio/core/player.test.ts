@@ -174,6 +174,18 @@ test('launch passes the history script', async () => {
   expect(files['/data/history.lua']).toContain('stream_radio_history')
 })
 
+test('a video with no sound plays its picture, unseen, rather than being skipped', async () => {
+  const config = { volume: 60, player: 'mpv', androidClient: false }
+  const files: Record<string, string> = {}
+  const { h, launched } = launchHost(files)
+  await playEntries(h, config, [{ path: '/m/silent.mp4' }], '', 0)
+  const argv = await firstOf(launched)
+  // video off by default; where the script turns it on, it goes nowhere
+  expect(argv).toContain('--no-video')
+  expect(argv).toContain('--vo=null')
+  expect(files['/data/history.lua']).toMatch(/add_hook\('on_preloaded'/)
+})
+
 test('launch starts mpv without the history script when it cannot be written', async () => {
   const config = { volume: 60, player: 'mpv', androidClient: false }
   const files: Record<string, string> = {}
