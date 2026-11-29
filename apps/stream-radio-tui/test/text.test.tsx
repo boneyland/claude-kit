@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'vitest'
 import React from 'react'
 import { cleanup, render } from 'ink-testing-library'
-import { clean, RawText, Text } from '../src/ui/Text'
+import { plain } from '@core/nowplaying'
+import { RawText, Text } from '../src/ui/Text'
 import { NamePrompt } from '../src/ui/PlaylistsView'
 
 afterEach(() => cleanup())
@@ -9,11 +10,11 @@ afterEach(() => cleanup())
 // OSC 52 sets the clipboard; a song's tags or a file's name could carry it.
 const CLIPBOARD = '\x1b]52;c;cHduZWQ=\x07'
 
-test('clean drops control characters and keeps the rest', () => {
-  expect(clean(`Song${CLIPBOARD} title`)).toBe('Song]52;c;cHduZWQ= title')
-  expect(clean('a\x9b2Jb\x7fc\x00d')).toBe('a2Jbcd')
-  expect(clean('two\nlines\tand\rtab')).toBe('two lines and tab')
-  expect(clean('Café ♪ 日本')).toBe('Café ♪ 日本')
+test('plain (what Text cleans with) drops control characters and keeps the rest', () => {
+  expect(plain(`Song${CLIPBOARD} title`)).toBe('Song]52;c;cHduZWQ= title')
+  expect(plain('a\x9b2Jb\x7fc\x00d')).toBe('a2Jbcd')
+  expect(plain('two\nlines\tand\rtab')).toBe('two lines and tab')
+  expect(plain('Café ♪ 日本')).toBe('Café ♪ 日本')
 })
 
 test('Text draws no escape sequence from its strings, nested or in pieces', () => {

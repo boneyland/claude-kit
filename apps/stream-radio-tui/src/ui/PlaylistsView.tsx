@@ -1,6 +1,7 @@
 import React from 'react'
 import { Box } from 'ink'
-import { Text, clean } from './Text'
+import { plain } from '@core/nowplaying'
+import { Text } from './Text'
 import { Clickable, type Hit } from '../mouse/Clickable'
 import { RowFill } from './RowFill'
 import { HeadingRow } from './EditLine'
@@ -101,14 +102,14 @@ export function PlaylistsView({ heading, rows, selected, picked, dropAt, height,
 // it is given, not those inside this fragment, and Rename's label and line
 // start as a name read from a playlist's file name.
 export function NamePrompt({ label, line, width }: { label: string; line: Line; width: number }) {
-  const shownLabel = clean(label)
+  const shownLabel = plain(label)
   const { before, under, after } = shown(line, width - textWidth(shownLabel))
   return (
     <>
       {shownLabel}
-      {clean(before)}
+      {plain(before)}
       <Text inverse>{under}</Text>
-      {clean(after)}
+      {plain(after)}
     </>
   )
 }
