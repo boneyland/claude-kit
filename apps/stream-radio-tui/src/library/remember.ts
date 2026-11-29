@@ -1,5 +1,5 @@
 import type { Host } from '@core/host'
-import type { SortField } from '../queue/sort'
+import { SORT_FIELDS, type SortField } from '../queue/sort'
 
 // A playlist's sort, a view: the file keeps its own order. Custom order is no entry.
 export type PlaylistSort = { field: SortField; isReversed: boolean }
@@ -10,8 +10,6 @@ export const sortOf = (sorts: PlaylistSorts, name: string): PlaylistSort | undef
 // `sorts` with `name`'s sort set, or dropped when none (as an own key, whatever the name).
 export const withSort = (sorts: PlaylistSorts, name: string, sort?: PlaylistSort): PlaylistSorts =>
   Object.fromEntries([...Object.entries(sorts).filter(([n]) => n !== name), ...(sort ? [[name, sort] as const] : [])])
-
-const FIELDS: readonly string[] = ['title', 'artist', 'albumArtist', 'album', 'folder']
 
 // The TUI's own file beside the player's: each playlist's remembered sort.
 const fileOf = async (h: Host) => {
@@ -28,7 +26,7 @@ export async function loadSorts(h: Host): Promise<PlaylistSorts> {
     const entries: [string, PlaylistSort][] = []
     if (raw && typeof raw === 'object') {
       for (const [name, s] of Object.entries(raw as Record<string, { field?: unknown; isReversed?: unknown }>)) {
-        if (s && typeof s.field === 'string' && FIELDS.includes(s.field)) entries.push([name, { field: s.field as SortField, isReversed: s.isReversed === true }])
+        if (s && typeof s.field === 'string' && (SORT_FIELDS as readonly string[]).includes(s.field)) entries.push([name, { field: s.field as SortField, isReversed: s.isReversed === true }])
       }
     }
     return Object.fromEntries(entries)

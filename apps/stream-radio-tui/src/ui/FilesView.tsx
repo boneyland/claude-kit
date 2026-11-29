@@ -36,9 +36,6 @@ type Props = {
 // The cells a location being edited has in a list `width` wide.
 export const editCells = headingWidth
 
-// x of a folder row's ▸/▾, from the row's left edge.
-export const arrowAt = (row: FileRow) => (row.kind === 'dir' ? 2 + 2 * row.depth : -1)
-
 // A row's text: a folder with ▾ (open) or ▸ before it, a favourite file with ★.
 function label(row: FileRow, isFavourite: boolean): string {
   switch (row.kind) {

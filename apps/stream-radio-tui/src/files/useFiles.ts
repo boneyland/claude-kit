@@ -43,7 +43,8 @@ export type Files = {
   refresh(): void
   // isOpen: undefined flips it
   setOpen(path: string, isOpen?: boolean): void
-  // a typed path or URL: '' when it became the root, else why not.
+  // a typed path or URL: '' when it became the root (a YouTube playlist: how
+  // many videos it has), else why not.
   // onBusy hears what is going on while a URL is listed.
   goTo(text: string, onBusy?: (text: string) => void): Promise<string>
   // a row's tags: a video's channel as its artist
