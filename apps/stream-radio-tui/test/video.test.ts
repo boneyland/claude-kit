@@ -94,6 +94,33 @@ describe('runVideo', () => {
     expect(decs[0].n()).toBe(4)
     expect(shown).toEqual([0, 3])
   })
+  test('frames that come late are caught up as they come, not one a tick', () => {
+    const t = manualTimers()
+    const shown: number[] = []
+    let avail = 0
+    let n = 0
+    let ready: (() => void) | undefined
+    const dec: Decoder = {
+      read: () => (n < avail ? Buffer.from([n++]) : null),
+      onReady: fn => void (ready = fn),
+      ended: false,
+      failed: false,
+      kill: () => undefined,
+    }
+    let now = { seconds: 5, epoch: 0 }
+    runVideo({ open: () => dec, clock: () => now, show: f => shown.push(f[0]), fps: 10, onFail: () => undefined, timers: t.timers })
+    t.tick() // opens at 5; mpv is still starting
+    now = { seconds: 5.5, epoch: 0 }
+    t.tick()
+    expect(shown).toEqual([])
+    avail = 3 // frames come between ticks
+    ready?.()
+    expect(shown).toEqual([2])
+    avail = 10
+    ready?.()
+    expect(shown).toEqual([2, 5])
+    expect(n).toBe(6) // and no further than the position
+  })
   test('a jump starts a new decode at the new position', () => {
     const opened: number[] = []
     const decs: ReturnType<typeof fakeDecoder>[] = []

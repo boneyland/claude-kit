@@ -77,9 +77,10 @@ export function decodeSize(cols: number, rows: number, cell: Cell, limits: Video
   return { width: Math.max(2, Math.floor((across * k) / cell.height)), height: rows * k }
 }
 
-// A running decode. read(): the next frame, or null when none is ready yet.
-// ended: mpv is gone; failed, when it went without a frame.
-export type Decoder = { read(): Buffer | null; readonly ended: boolean; readonly failed: boolean; kill(): void }
+// A running decode. read(): the next frame, or null when none is ready yet;
+// onReady: called when more has come after a read found none. ended: mpv is
+// gone; failed, when it went without a frame.
+export type Decoder = { read(): Buffer | null; onReady?(fn: () => void): void; readonly ended: boolean; readonly failed: boolean; kill(): void }
 
 // Below the player and the TUI, as the art and waveform decodes are: a late
 // frame is skipped, a late sound is heard.
@@ -100,12 +101,16 @@ export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spaw
   let frames = 0
   let isEnded = false
   let isKilled = false
-  // read() pulls; this only keeps the stream in paused mode, filling to a frame
-  out.on('readable', () => undefined)
+  let ready = () => undefined as void
+  // read() pulls; the stream stays in paused mode, filling to a frame
+  out.on('readable', () => ready())
   out.on('error', () => undefined)
   child.on('error', () => (isEnded = true))
   child.on('close', () => (isEnded = true))
   return {
+    onReady(fn) {
+      ready = fn
+    },
     read() {
       if (isKilled) return null
       const frame = out.read(bytes) as Buffer | null
@@ -152,7 +157,9 @@ const realTimers: Timers = {
 const MAX_BEHIND_S = 10
 
 // Shows, at each tick, the frame for the player's position: frames before it
-// are read and dropped, frames after it wait in the pipe. Paused, the clock
+// are read and dropped, frames after it wait in the pipe. Behind (mpv starting
+// up, a busy moment), frames are also read as they come rather than one a
+// tick, so the picture catches up with the sound instead of staying late. Paused, the clock
 // stands still and so does the picture. A jump, or a decode too far behind,
 // starts a new decode at the position. A decode that ends without a frame
 // calls onFail and the loop stops. Returns the stop.
@@ -168,6 +175,10 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     dec = open(at)
     start = at
     read = 0
+    const mine = dec
+    mine.onReady?.(() => {
+      if (dec === mine) safely(pump)
+    })
   }
   const stop = () => {
     if (isStopped) return
@@ -185,6 +196,13 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     const want = Math.floor((now.seconds - start) * fps)
     // behind what is shown (a seek back the clock missed), or far ahead
     if (want < read - 1 - fps || (read > 0 && want - read > MAX_BEHIND_S * fps)) return restart(now.seconds)
+    pump()
+  }
+  // reads to the frame for the position, and shows it
+  const pump = () => {
+    const now = clock()
+    if (!now || !dec || isStopped) return
+    const want = Math.floor((now.seconds - start) * fps)
     let last: Buffer | null = null
     while (read <= want) {
       const frame = dec.read()
@@ -199,14 +217,14 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     }
   }
   // a throw in a timer would take the whole TUI down: the video stops instead
-  const safeTick = () => {
+  const safely = (fn: () => void) => {
     try {
-      tick()
+      fn()
     } catch {
       stop()
       onFail()
     }
   }
-  const stopTimer = timers.every(Math.max(10, Math.round(1000 / fps)), safeTick)
+  const stopTimer = timers.every(Math.max(10, Math.round(1000 / fps)), () => safely(tick))
   return stop
 }
