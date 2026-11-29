@@ -83,8 +83,10 @@ export function heard(was: { seconds: number; epoch: number } | undefined, answe
 
 // The player's position as the video loop reads it (see Clock), asked of mpv
 // every POLL_MS and run on from the last answer while playing. A pause stops
-// it where it is. Stable for the life of the component.
-export function usePlayerClock(h: Host, isPaused: boolean, isOn: boolean): Clock {
+// it where it is. Off, or at a new track (`key`), it forgets where it was and
+// is unknown until the player answers again, so a new decode never opens at
+// the last track's position. Stable for the life of the component.
+export function usePlayerClock(h: Host, isPaused: boolean, isOn: boolean, key: string): Clock {
   const state = useRef<{ seconds: number; at: number; epoch: number; isPaused: boolean } | undefined>(undefined)
   const paused = useRef(isPaused)
   paused.current = isPaused
@@ -92,7 +94,7 @@ export function usePlayerClock(h: Host, isPaused: boolean, isOn: boolean): Clock
     () => () => {
       const s = state.current
       if (!s) return undefined
-      return { seconds: s.isPaused ? s.seconds : s.seconds + (performance.now() - s.at) / 1000, epoch: s.epoch }
+      return { seconds: s.isPaused ? s.seconds : s.seconds + (performance.now() - s.at) / 1000, epoch: s.epoch, isPaused: s.isPaused }
     },
     [],
   )
@@ -124,8 +126,9 @@ export function usePlayerClock(h: Host, isPaused: boolean, isOn: boolean): Clock
     return () => {
       isLive = false
       clearInterval(timer)
+      state.current = undefined
     }
-  }, [h, isOn, clock])
+  }, [h, isOn, clock, key])
   return clock
 }
 
@@ -159,6 +162,10 @@ export function Video({ graphics, cols, rows, target, aspect, clock, player, cli
   failed.current = onFail
   useEffect(() => {
     const openJob = open ?? ((job: VideoJob) => openDecoder(job, { player }))
+    // a new size: the terminal's placement keeps the old one's cells until
+    // this decode's first frame, so the art shows till then rather than a
+    // picture cropped or part blank
+    setHasFrame(false)
     let isFirst = true
     const stop = runVideo({
       open: start => openJob({ target, start, width, height, fps, client }),

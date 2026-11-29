@@ -133,6 +133,10 @@ def main() -> int:
     a = ap.parse_args()
     if a.profile and a.run_for is None:
         ap.error('--profile needs --for')
+    if a.run_for is not None:
+        # room for the run, the 5 s wait for q to land, and a margin, so the
+        # timeout doesn't cut the run short of its quit (and its profile)
+        a.timeout = max(a.timeout, a.run_for + 15)
 
     if not shutil.which('kitty') or not shutil.which('import'):
         print('needs kitty and ImageMagick (import) on PATH', file=sys.stderr)
@@ -142,6 +146,10 @@ def main() -> int:
         return 2
     shots = sorted(a.shot or ([] if a.run_for is not None else [6.0]))
     keys = parse_keys(a.key)
+    if a.run_for is not None:
+        late = [f'--shot {t:g}' for t in shots if t >= a.run_for] + [f'--key {t:g}' for t, _ in keys if t >= a.run_for]
+        if late:
+            ap.error(f'{", ".join(late)}: at or after --for {a.run_for:g}, when the TUI has quit')
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='srt-shots-'))
     os.makedirs(out, exist_ok=True)
 
@@ -167,7 +175,7 @@ def main() -> int:
         for f in os.listdir(out):
             if f.endswith('.cpuprofile'):
                 os.remove(os.path.join(out, f))
-        env['NODE_OPTIONS'] = (env.get('NODE_OPTIONS', '') + f' --cpu-prof --cpu-prof-dir={out} --cpu-prof-interval=250').strip()
+        env['NODE_OPTIONS'] = (env.get('NODE_OPTIONS', '') + f' --cpu-prof --cpu-prof-dir="{out}" --cpu-prof-interval=250').strip()
     sock = f'{root}/k.sock'
     title = f'srt-shot-{os.getpid()}'
     cmd = [

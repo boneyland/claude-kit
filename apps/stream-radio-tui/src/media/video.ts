@@ -87,6 +87,16 @@ export type Decoder = { read(): Buffer | null; onReady?(fn: () => void): void; r
 // frame is skipped, a late sound is heard.
 const BACKGROUND_PRIORITY = 10
 
+// Every decode still running. Each is its own process group (below), so a
+// closed terminal's hangup doesn't reach it; the TUI's ways out kill these.
+const running = new Set<Decoder>()
+
+// Kills every decode still running: for the TUI's exits, which go before
+// React has run the cleanups that would.
+export function killDecoders(): void {
+  for (const dec of [...running]) dec.kill()
+}
+
 export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spawn } = {}): Decoder {
   const { player = 'mpv', spawn = nodeSpawn } = opts
   const bytes = job.width * job.height * 3
@@ -106,9 +116,7 @@ export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spaw
   // read() pulls; the stream stays in paused mode, filling to a frame
   out.on('readable', () => ready())
   out.on('error', () => undefined)
-  child.on('error', () => (isEnded = true))
-  child.on('close', () => (isEnded = true))
-  return {
+  const decoder: Decoder = {
     onReady(fn) {
       ready = fn
     },
@@ -136,14 +144,23 @@ export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spaw
         child.kill('SIGKILL')
       }
       out.destroy()
+      running.delete(decoder)
     },
   }
+  running.add(decoder)
+  const end = () => {
+    isEnded = true
+    running.delete(decoder)
+  }
+  child.on('error', end)
+  child.on('close', end)
+  return decoder
 }
 
 // The player's position, as the loop reads it: `seconds` now, and `epoch`,
 // which changes at every jump (a seek, the song again) so the loop starts over
-// there. undefined while it isn't known.
-export type Clock = () => { seconds: number; epoch: number } | undefined
+// there; isPaused, when it stands still. undefined while it isn't known.
+export type Clock = () => { seconds: number; epoch: number; isPaused?: boolean } | undefined
 
 type Timers = { after(ms: number, fn: () => void): () => void }
 const realTimers: Timers = {
@@ -182,8 +199,11 @@ const BEHIND_SHOW_MS = 1000
 // time. Behind anyway (a busy moment), frames are read as they come rather
 // than one a tick, and the picture holds until it has caught up. Paused, the
 // clock stands still and so does the picture. A jump, or a decode too far
-// behind, starts a new decode at the position. A decode that ends without a
-// frame calls onFail and the loop stops. Returns the stop.
+// behind, starts a new decode at the position; paused, it opens at the
+// position itself, so the frame there shows while the player waits. A decode
+// that ends without a frame calls onFail and the loop stops, unless an
+// earlier one showed frames: then it began past the end (a seek near the
+// end), so the last picture stays until the next jump. Returns the stop.
 export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(frame: Buffer): void; fps: number; onFail(): void; timers?: Timers; now?: () => number; trace?: Trace }): () => void {
   const { open, clock, show, fps, onFail, timers = realTimers, now: ms = () => performance.now(), trace = defaultTrace } = o
   let dec: Decoder | undefined
@@ -194,12 +214,16 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
   let lead = START_LEAD_S
   let openedAt = 0
   let shownAt = -Infinity
+  let hasShown = false // a frame of any decode
+  let isSpent = false // this decode ended without a frame, after others showed
   let cancel = () => undefined as void
-  const restart = (at: number) => {
+  const restart = (at: number, isPaused = false) => {
     dec?.kill()
-    dec = open(at + lead)
-    start = at + lead
+    // paused, the clock won't reach a frame further on: open at the position
+    start = isPaused ? at : at + lead
+    dec = open(start)
     read = 0
+    isSpent = false
     openedAt = ms()
     shownAt = openedAt
     trace('open', { start, lead })
@@ -219,17 +243,18 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     if (!now || isStopped) return
     if (!dec || now.epoch !== epoch) {
       epoch = now.epoch
-      return restart(now.seconds)
+      return restart(now.seconds, now.isPaused)
     }
+    if (isSpent) return
     const want = Math.floor((now.seconds - start) * fps)
     // behind what is shown (a seek back the clock missed), or far ahead
-    if (read > 0 && (want < read - 1 - fps || want - read > MAX_BEHIND_S * fps)) return restart(now.seconds)
+    if (read > 0 && (want < read - 1 - fps || want - read > MAX_BEHIND_S * fps)) return restart(now.seconds, now.isPaused)
     pump()
   }
   // reads to the frame for the position, and shows it
   const pump = () => {
     const now = clock()
-    if (!now || !dec || isStopped) return
+    if (!now || !dec || isStopped || isSpent) return
     const want = Math.floor((now.seconds - start) * fps)
     let last: Buffer | null = null
     while (read <= want) {
@@ -245,10 +270,17 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     // the frame due now, or, behind, now and then
     if (last && (read - 1 >= want || ms() - shownAt >= BEHIND_SHOW_MS)) {
       shownAt = ms()
+      hasShown = true
       show(last)
       // late: how far past its planned moment (TICK_AFTER_DUE after due) it was shown
       trace('frame', { idx: read - 1, pos: now.seconds, start, fps, lateMs: Math.round(((now.seconds - start) * fps - (read - 1) - TICK_AFTER_DUE) * (1000 / fps) * 10) / 10 })
     } else if (!last && dec.failed) {
+      if (hasShown) {
+        // began past the end: the video has played here, so it isn't broken
+        isSpent = true
+        trace('spent', { start })
+        return
+      }
       stop()
       onFail()
     }

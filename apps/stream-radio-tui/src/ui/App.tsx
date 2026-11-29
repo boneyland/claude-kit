@@ -86,7 +86,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   const [failedVideo, setFailedVideo] = useState('')
   const videoTrack = useVideoTrack(h, track, view.playing, view.elapsed, !!graphics && isWide && isVideoOn)
   const isVideoShown = videoTrack.has && failedVideo !== trackKey
-  const clock = usePlayerClock(h, view.isPaused, isVideoShown)
+  const clock = usePlayerClock(h, view.isPaused, isVideoShown, trackKey)
   const video = videoTrack.has && isVideoShown
     ? { target: trackKey, aspect: videoTrack.aspect, clock, player: session.config.player, client: session.config.androidClient ? 'android' : undefined, onFail: () => setFailedVideo(trackKey) }
     : undefined

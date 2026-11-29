@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { afterAll, describe, expect, test } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -12,7 +12,13 @@ import { CLOCK_EASE, heard, videoTrack } from '../src/ui/Video'
 import { decodeSize } from '../src/media/video'
 import { keyAction, NO_KEY } from '../src/keys'
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'srt-shm-'))
+const made: string[] = []
+const tmp = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'srt-shm-'))
+  made.push(dir)
+  return dir
+}
+afterAll(() => made.forEach(dir => fs.rmSync(dir, { recursive: true, force: true })))
 const ESC_RE = /\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\/g
 const escapes = (s: string) => [...s.matchAll(ESC_RE)].map(m => [m[1], m[2]] as const)
 
@@ -42,6 +48,21 @@ describe('shmRing', () => {
     fs.unlinkSync(dir + a)
     expect(() => ring.put(new Uint8Array(4))).not.toThrow()
     expect(() => ring.close()).not.toThrow()
+  })
+  test('a name already there (a file or a link put there first) is never written through', () => {
+    const dir = tmp()
+    fs.writeFileSync(path.join(dir, 'x-0'), 'theirs', { mode: 0o666 })
+    const ring = shmRing(1000, { dir, prefix: 'x-' })
+    expect(() => ring.put(new Uint8Array(4))).toThrow()
+    expect(fs.readFileSync(path.join(dir, 'x-0'), 'utf8')).toBe('theirs')
+    expect(ring.put(new Uint8Array(4))).toBe('/x-1')
+  })
+  test('the default names have a part no one else can guess', () => {
+    const dir = tmp()
+    const a = shmRing(1000, { dir }).put(new Uint8Array(1))
+    const b = shmRing(1000, { dir }).put(new Uint8Array(1))
+    expect(a).toMatch(new RegExp(`^/srt-${process.pid}-[0-9a-f]{12}-0$`))
+    expect(a).not.toBe(b)
   })
   test('the probe object is one RGB pixel, and goes when removed', () => {
     const dir = tmp()

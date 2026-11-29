@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { openDecoder, runVideo, START_LEAD_S, TICK_AFTER_DUE, videoArgs, type Decoder } from '../src/media/video'
+import { killDecoders, openDecoder, runVideo, START_LEAD_S, TICK_AFTER_DUE, videoArgs, type Decoder } from '../src/media/video'
 import { fakeSpawn } from './fake-spawn'
 
 const job = { target: '/m/clip.mp4', start: 12.5, width: 4, height: 2, fps: 10 }
@@ -84,6 +84,20 @@ function manualTimers() {
     delays: () => asked,
   }
 }
+
+describe('killDecoders', () => {
+  test('kills every decode still running, and none that ended', async () => {
+    const { spawn, children } = fakeSpawn(args => ({ chunks: [], code: args.includes('/m/ends.mp4') ? 0 : undefined }))
+    const a = openDecoder(job, { spawn })
+    const b = openDecoder(job, { spawn })
+    openDecoder({ ...job, target: '/m/ends.mp4' }, { spawn })
+    for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r))
+    killDecoders()
+    expect(children.map(c => c.isKilled)).toEqual([true, true, false])
+    expect(a.read()).toBeNull()
+    expect(b.read()).toBeNull()
+  })
+})
 
 describe('runVideo', () => {
   test('shows the frame for the position, reading past the ones before it and no further', () => {
@@ -224,6 +238,43 @@ describe('runVideo', () => {
     t.tick()
     expect(failed).toBe(1)
     expect(t.isRunning()).toBe(false)
+  })
+  test('a decode past the end, after frames showed, keeps the picture and starts again at the next jump', () => {
+    const opened: number[] = []
+    const shown: number[] = []
+    const t = manualTimers()
+    let failed = 0
+    let now = { seconds: 5, epoch: 0 }
+    // the first decode plays; one opened at 179.8 (a seek near the end) gives nothing
+    runVideo({ open: s => fakeDecoder(s, opened, s > 100 ? 0 : Infinity), clock: () => now, show: f => shown.push(f[0]), fps: 10, onFail: () => failed++, timers: t.timers })
+    t.tick()
+    now = { seconds: 5 + START_LEAD_S, epoch: 0 }
+    t.tick()
+    expect(shown).toEqual([0])
+    now = { seconds: 179.8, epoch: 1 }
+    t.tick()
+    t.tick()
+    t.tick()
+    expect(failed).toBe(0)
+    expect(t.isRunning()).toBe(true)
+    expect(opened).toHaveLength(2) // no decode opened again and again at the end
+    now = { seconds: 60, epoch: 2 }
+    t.tick()
+    expect(opened).toHaveLength(3)
+    expect(opened[2]).toBeLessThan(100)
+  })
+  test('paused, a jump opens at the position itself and shows the frame there', () => {
+    const opened: number[] = []
+    const shown: number[] = []
+    const t = manualTimers()
+    let now: { seconds: number; epoch: number; isPaused?: boolean } = { seconds: 5, epoch: 0 }
+    runVideo({ open: s => fakeDecoder(s, opened), clock: () => now, show: f => shown.push(f[0]), fps: 10, onFail: () => undefined, timers: t.timers })
+    t.tick()
+    now = { seconds: 300, epoch: 1, isPaused: true }
+    t.tick()
+    expect(opened[1]).toBe(300)
+    t.tick()
+    expect(shown).toEqual([0])
   })
   test('a throw while showing stops the video, not the TUI', () => {
     const t = manualTimers()

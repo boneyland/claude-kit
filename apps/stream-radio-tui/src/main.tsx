@@ -9,6 +9,7 @@ import { termuxFontHasIcons } from './fonts'
 import { nodeMedia } from './media'
 import { kittyGraphics, leaveScreen, syncedStdout, VIDEO_SHM, type Graphics } from './gfx/screen'
 import { probeObject, shmRing } from './gfx/shm'
+import { killDecoders } from './media/video'
 import { mouseInput } from './mouse/input'
 import { MOUSE_OFF, MOUSE_ON } from './mouse/sgr'
 
@@ -56,6 +57,7 @@ async function main(argv: string[]) {
   // Every way out deletes the pictures, then leaves the alternate screen.
   let isOnAlt = true
   const leave = () => {
+    killDecoders()
     if (isOnAlt) leaveScreen(graphics, write)
     isOnAlt = false
   }
@@ -93,6 +95,7 @@ async function main(argv: string[]) {
 }
 
 main(process.argv.slice(2)).catch(error => {
+  killDecoders()
   leaveScreen(shown, s => void process.stdout.write(s))
   console.error(error)
   process.exit(1)
