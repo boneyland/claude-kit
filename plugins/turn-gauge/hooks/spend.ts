@@ -190,15 +190,13 @@ export const overheadWarning = (s: SpendInputs, maxPayback = MAX_PAYBACK_TURNS):
   const paybackTurns = (cost: number, saving: number) => Math.max(1, Math.ceil(cost / saving))
   const turnsText = (turns: number) => `${turns} turn${turns === 1 ? '' : 's'}`
   const parts = [`Carry cost ≈ ${usd(perTurn)}/turn (${tokens(old)} × ${steps} req)`]
-  let soonest = Infinity
 
   // The new session goes on carrying its baseline and warm-up, so it saves only the rest.
   const fresh = restartOf({ ...s, baseline: s.baseline, context: s.context })
   const freshSaving = (s.context * p.read - fresh.carried * fresh.read) * steps
   if (freshSaving > 0) {
     const turns = paybackTurns(fresh.cost, freshSaving)
-    soonest = Math.min(soonest, turns)
-    parts.push(`${fresh.label} ≈ ${usd(fresh.cost)} once → pays back in ${turnsText(turns)}`)
+    if (turns <= maxPayback) parts.push(`${fresh.label} ≈ ${usd(fresh.cost)} once → pays back in ${turnsText(turns)}`)
   }
 
   // A compaction reads the context once, writes the summary, then re-caches
@@ -210,12 +208,12 @@ export const overheadWarning = (s: SpendInputs, maxPayback = MAX_PAYBACK_TURNS):
     const saving = (s.context * p.read - kept * k.read) * steps
     if (saving > 0) {
       const turns = paybackTurns(cost, saving)
-      soonest = Math.min(soonest, turns)
-      parts.push(`/compact ≈ ${usd(cost)} once → pays back in ${turnsText(turns)}`)
+      if (turns <= maxPayback) parts.push(`/compact ≈ ${usd(cost)} once → pays back in ${turnsText(turns)}`)
     }
   }
-  // Nothing to do about it soon enough: say nothing.
-  if (soonest > maxPayback) return null
+  // Only what pays back within `maxPayback` turns is offered; further out is a bet
+  // on the session's length. With nothing left to offer, say nothing.
+  if (parts.length === 1) return null
   return { kind: 'overhead', text: parts.join(' · ') }
 }
 

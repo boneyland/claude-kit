@@ -103,13 +103,18 @@ test('the overhead stays quiet until starting over or compacting pays back withi
   // re-reading 69k takes 8 turns to pay back, a compaction 13.
   const slow = { ...OPUS, context: 209_000, baseline: 31_000, warmup: 69_000, summary: 47_000, recentSteps: [5, 5, 5], recentCosts: [0.18, 0.18, 0.18] }
   expect(overheadWarning(slow)).toBe(null)
-  // The setting moves the line: at 8 turns the new session qualifies.
+  // The setting moves the line: at 8 turns the new session qualifies, and the
+  // 13-turn /compact, still past it, is left out.
   expect(overheadWarning(slow, 8)?.text).toBe(
+    'Carry cost ≈ $0.18/turn (178k × 5 req) · new session + 69k re-read ≈ $0.80 once → pays back in 8 turns',
+  )
+  expect(overheadWarning(slow, 13)?.text).toBe(
     'Carry cost ≈ $0.18/turn (178k × 5 req) · new session + 69k re-read ≈ $0.80 once → pays back in 8 turns · /compact ≈ $1.61 once → pays back in 13 turns',
   )
-  // Twice the requests a turn halve both paybacks: 4 turns for a new session, 7 for /compact.
+  // Twice the requests a turn halve both paybacks: 4 turns for a new session, 7 for
+  // /compact, which is past the default 5 and so not offered.
   expect(overheadWarning({ ...slow, recentSteps: [10, 10, 10], recentCosts: [0.36, 0.36, 0.36] })?.text).toBe(
-    'Carry cost ≈ $0.36/turn (178k × 10 req) · new session + 69k re-read ≈ $0.80 once → pays back in 4 turns · /compact ≈ $1.61 once → pays back in 7 turns',
+    'Carry cost ≈ $0.36/turn (178k × 10 req) · new session + 69k re-read ≈ $0.80 once → pays back in 4 turns',
   )
 })
 
