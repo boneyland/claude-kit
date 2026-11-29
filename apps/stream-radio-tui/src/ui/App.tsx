@@ -3,9 +3,8 @@ import { Box, useApp, useInput } from 'ink'
 import { Text } from './Text'
 import { nextRepeat, stepVolume } from '@core/nowplaying'
 import { addToQueue, CONNECTING, mpv, expandEntries, LOADING, pick, playQueue, resumeQueue, seek, setRepeat, setVolume, step, stopPlaying, toggleShuffle, togglePause } from '@core/player'
-import { createPlaylist, listMtime } from '@core/libraryFile'
 import { FAVOURITES, type Song } from '@core/library'
-import { checklistRows, playingSong, toggleFavourite, toggleIn, type ChecklistRow } from '@core/library-actions'
+import { playingSong, toggleFavourite } from '@core/library-actions'
 import { keyAction, NO_KEY, type Action, type Keys, type LibraryOn, type Mode } from '../keys'
 import type { Session } from '../session'
 import { Help, helpTop } from './Help'
@@ -30,7 +29,8 @@ import { FILES_SORTS, FILES_SORT_LABEL } from '../files/tree'
 import { stepTab, Tabs, type Tab } from './Tabs'
 import { NamePrompt, PlaylistsView } from './PlaylistsView'
 import { usePlaylistsTab } from '../library/libraryKeys'
-import { POLL_MS, songTitle } from '../library/useLibrary'
+import { useChecklist } from '../library/useChecklist'
+import { songTitle } from '../library/useLibrary'
 import { useTagBook } from './tagbook'
 import type { TagReader } from '../media/tags'
 import { filterFlat, flatRows } from '../queue/rows'
@@ -120,7 +120,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   const setTab = (t: Tab) => {
     if (t === 'files' && tabRef.current !== 'files') files.refresh()
     if (t !== tabRef.current && ['filter', 'name', 'open'].includes(modeRef.current)) {
-      closeChecklist()
+      checklist.close()
       setMode('list')
     }
     setTabState(t)
@@ -138,12 +138,6 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   const [dragRef, setDrag] = useRefState<{ from: number; to: number } | undefined>(undefined)
   // a row's menu, open: its items, the row (a place in the tab's rows), the item chosen
   const [menuRef, setMenu] = useRefState<{ items: readonly MenuItem[]; at: number; choice: number } | undefined>(undefined)
-  // Add to playlist's checklist, open (or under its name prompt, for + New
-  // playlist…): the songs it was opened on, its rows, the row chosen, and the
-  // list row it opened from (a place in the tab's rows)
-  const [checkRef, setCheck] = useRefState<{ songs: readonly Song[]; rows: ChecklistRow[]; choice: number; at: number } | undefined>(undefined)
-  // the checklist's new playlist's name, being typed (mode name)
-  const [newNameRef, setNewName] = useRefState<Line | undefined>(undefined)
   // a press on a picked row selects it only when let go without a drag
   const pendingSelect = useRef<number | undefined>(undefined)
   // the key list's first line shown
@@ -157,6 +151,8 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   useEffect(() => void (view.statusSeq > 0 && setNotice(view.status)), [view.statusSeq])
 
   const { act, inTurn } = useTurns(setNotice)
+  // Add to playlist's checklist
+  const checklist = useChecklist(h, { act, inTurn }, { mode: () => modeRef.current, setMode, libraryChanged: name => libraryChanged(name) })
   const favs = useFavourites(h, view.playing)
   const allFavourite = (songs: readonly Song[]) => songs.length > 0 && songs.every(s => favs.has(s.path))
   const queueTab = useQueue(h, session.config, view, book, home, { act, inTurn })
@@ -272,7 +268,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   // A click outside the open menu, or the checklist, only closes it.
   const dismissMenu = () => {
     if (modeRef.current === 'checklist') {
-      closeChecklist()
+      checklist.close()
       setMode('list')
       return true
     }
@@ -359,124 +355,13 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
     )
   }
 
-  // The checklist: opened on a target's songs, its marks read from the list files.
+  // The checklist: opened on a target's songs.
   const openChecklist = (on: LibraryOn) => {
     const t = libraryTarget(on)
     if (!t) return
     const at = curSel().cursor
     spendPick()
-    act(() =>
-      inTurn(async () => {
-        const { songs, note } = await songsOf(t)
-        if (!songs.length) return note || noSongs(t)
-        const rows = await checklistRows(h, songs)
-        // a key pressed meanwhile (a filter, another menu) keeps its mode
-        if (modeRef.current !== 'list') return note
-        setCheck({ songs, rows, choice: 0, at })
-        setMode('checklist')
-        return note
-      }),
-    )
-  }
-  const closeChecklist = () => {
-    setCheck(undefined)
-    setNewName(undefined)
-  }
-  // The marks again, from the files as they are now; choice: the row to choose.
-  const remark = async (songs: readonly Song[], choice?: (rows: ChecklistRow[]) => number) => {
-    const rows = await checklistRows(h, songs)
-    const c = checkRef.current
-    if (!c || c.songs !== songs) return
-    const at = choice ? choice(rows) : c.choice
-    setCheck({ ...c, rows, choice: Math.max(0, Math.min(at, rows.length)) })
-  }
-  // While the checklist is open its lists' files are looked at every POLL_MS; the
-  // marks are read again when one moved (a list edited elsewhere).
-  const checkSongs = checkRef.current?.songs
-  useEffect(() => {
-    if (!checkSongs) return
-    let isLive = true
-    let times = new Map<string, number>()
-    const look = async (isBaseline: boolean) => {
-      const c = checkRef.current
-      if (!c || c.songs !== checkSongs) return
-      const now = new Map(await Promise.all(c.rows.map(async r => [r.name, await listMtime(h, r.name)] as const)))
-      const isMoved = [...now].some(([name, t]) => times.get(name) !== t)
-      times = now
-      if (isMoved && !isBaseline && isLive) await remark(checkSongs)
-    }
-    void look(true).catch(() => undefined)
-    const timer = h.every(POLL_MS, () => void look(false).catch(() => undefined))
-    return () => {
-      isLive = false
-      timer.cancel()
-    }
-  }, [checkSongs, h])
-  const toggleRow = (i: number) => {
-    const c = checkRef.current
-    if (!c) return
-    setCheck({ ...c, choice: i })
-    const row = c.rows[i]
-    if (!row) {
-      // + New playlist…
-      setNewName({ text: '', at: 0 })
-      return setMode('name')
-    }
-    act(() =>
-      inTurn(async () => {
-        const said = await toggleIn(h, row.name, c.songs)
-        libraryChanged(row.name)
-        await remark(c.songs)
-        return said
-      }),
-    )
-  }
-  const submitNewName = () => {
-    const c = checkRef.current
-    const name = (newNameRef.current?.text ?? '').trim()
-    setNewName(undefined)
-    setMode(c ? 'checklist' : 'list')
-    if (!c) return
-    act(() =>
-      inTurn(async () => {
-        const said = await createPlaylist(h, name, c.songs)
-        if (said) return said
-        libraryChanged(name)
-        await remark(c.songs, rows => rows.findIndex(r => r.name === name))
-        return `Made the playlist "${name}".`
-      }),
-    )
-  }
-  // The keys while the checklist, or its name prompt, is open; false for one it leaves.
-  const handleChecklist = (a: Action): boolean => {
-    const c = checkRef.current
-    if (!c) return false
-    if (modeRef.current === 'name') {
-      const line = newNameRef.current
-      if (!line) return false
-      if (a.kind === 'lineEdit') setNewName(edit(line, a.edit))
-      else if (a.kind === 'submit') submitNewName()
-      else if (a.kind === 'cancel') {
-        setNewName(undefined)
-        setMode('checklist')
-      } else return false
-      return true
-    }
-    const count = c.rows.length + 1
-    switch (a.kind) {
-      case 'up':
-      case 'down':
-        setCheck({ ...c, choice: (c.choice + (a.kind === 'up' ? -1 : 1) + count) % count })
-        return true
-      case 'submit':
-        toggleRow(c.choice)
-        return true
-      case 'cancel':
-        closeChecklist()
-        setMode('list')
-        return true
-    }
-    return false
+    checklist.open(at, async () => ({ ...(await songsOf(t)), none: noSongs(t) }))
   }
   const pickMenu = (i: number) => {
     const item = menuRef.current?.items[i]
@@ -490,7 +375,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
     const fileRow = fRows[at]
     const mode = modeRef.current
     const inRange = (n: number) => Math.max(0, Math.min(n, curCount() - 1))
-    if ((mode === 'checklist' || mode === 'name') && handleChecklist(a)) return
+    if ((mode === 'checklist' || mode === 'name') && checklist.handle(a)) return
     if (isPlaylistsTab() && mode !== 'menu' && mode !== 'help' && mode !== 'checklist' && pl.handle(a)) return
     switch (a.kind) {
       case 'up':
@@ -682,7 +567,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
       : q.kind === 'chapters'
         ? 'Chapters'
         : 'No queue or chapters.'
-  const newName = newNameRef.current
+  const newName = checklist.newName
   const textLine =
     mode === 'name' && newName ? (
       <NamePrompt label="New playlist name: " line={newName} width={footerWidth} />
@@ -782,7 +667,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   // A click outside the location being edited only leaves it, as Esc does.
   const leaveEdit = () => {
     if (modeRef.current !== 'open' && modeRef.current !== 'name') return false
-    closeChecklist()
+    checklist.close()
     setMode('list')
     return true
   }
@@ -829,7 +714,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
     // below the row, or above it when that would run past the list
     return rowY + 1 + height <= listHeight + 2 ? rowY + 1 : Math.max(0, rowY - height)
   })()
-  const check = checkRef.current
+  const check = checklist.check
   // the checklist's rows (+ New playlist… among them) that fit in the list's box, with its title and frame
   const checkRows = Math.max(1, listHeight - 1)
   const checkTop = (() => {
@@ -930,7 +815,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
       )}
       {/* last, so it is drawn over the rows */}
       {menu && mode === 'menu' ? <Menu items={menu.items} selected={menu.choice} x={4} y={menuTop} onPick={pickMenu} /> : null}
-      {check && mode === 'checklist' ? <Checklist rows={check.rows} selected={check.choice} x={4} y={checkTop} height={checkRows} onToggle={toggleRow} onNew={() => toggleRow(check.rows.length)} onClose={() => dismissMenu()} /> : null}
+      {check && mode === 'checklist' ? <Checklist rows={check.rows} selected={check.choice} x={4} y={checkTop} height={checkRows} onToggle={checklist.toggleRow} onNew={() => checklist.toggleRow(check.rows.length)} onClose={() => dismissMenu()} /> : null}
     </Box>
   )
 
