@@ -755,21 +755,49 @@ const usesPixels = (): boolean => crabStyle === 'pixels' || (crabStyle === 'auto
 // teammate are remembered, so each such agent is looked up once; a teammate's
 // is not, as its first steps can come before its spawn has written the row.
 const unknownIds = new Set<string>()
-async function adopt($: EngineInterface, agentId: string): Promise<void> {
-  if (unknownIds.has(agentId)) return
+// A loop seen with an agentId the panel has no row for. A named teammate is
+// matched to the row its spawn left; any other agent the engine lists gets a row
+// of its own: a forked skill (`/code-review`, say) raises no `agent.spawn`.
+// Answers whether it added a row.
+async function adopt($: EngineInterface, agentId: string): Promise<boolean> {
+  if (unknownIds.has(agentId)) return false
   const list = await read($, agents)
-  if (list.some(a => a.agentId === agentId)) return
+  if (list.some(a => a.agentId === agentId)) return false
   const info = await $.agent
     .list()
     .then(xs => xs.find(x => x.id === agentId))
     .catch(() => undefined)
-  const teammateId = info?.teammateId
-  if (!teammateId) {
-    if (info) unknownIds.add(agentId)
-    return
+  if (!info) return false
+  const teammateId = info.teammateId
+  if (teammateId && list.some(a => a.agentId === undefined && a.teammateId === teammateId)) {
+    await update($, agents, l => l.map(a => (a.agentId === undefined && a.teammateId === teammateId ? { ...a, agentId } : a)))
+    return false
   }
-  if (!list.some(a => a.agentId === undefined && a.teammateId === teammateId)) return
-  await update($, agents, l => l.map(a => (a.agentId === undefined && a.teammateId === teammateId ? { ...a, agentId } : a)))
+  unknownIds.add(agentId)
+  const model = info.model ?? ''
+  const description = info.description || info.label.split('\n')[0] || info.type
+  await update($, agents, l => {
+    if (l.some(a => a.agentId === agentId)) return l
+    const run: AgentRun = {
+      id: agentId,
+      agentId,
+      ...(teammateId ? { teammateId } : {}),
+      type: info.type,
+      description,
+      model,
+      ...(typeof info.effort === 'string' ? { effort: info.effort } : {}),
+      status: 'running',
+      startedAt: info.startTime || 0,
+      contextTokens: 0,
+      contextMax: info.contextWindowSize ?? windowOf(model),
+      tokens: 0,
+      costUsd: 0,
+      steps: 0,
+      round: 1 + l.filter(a => norm(a.description) === norm(description) && description).length,
+    }
+    return [...l, run].slice(-200)
+  })
+  return true
 }
 
 const detectPixels = async ($: EngineInterface): Promise<boolean> => {
@@ -1291,7 +1319,7 @@ export const register: Register = (on, options) => {
     const usage = result.usage
     if (!agentId || !usage) return result
 
-    await adopt($, agentId)
+    if ((await adopt($, agentId)) && options.autoOpen === 'any') await autoOpen($, 'any-agent')
     const model = usage.model || e.model
     await update($, agents, list =>
       list.map((a): AgentRun =>

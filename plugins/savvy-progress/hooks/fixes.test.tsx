@@ -184,3 +184,37 @@ test('a worker is asked to close its step count before its final report', async 
   await spawn($, 'savvy-light')
   expect(prompt).toContain('right before your final report with `done` equal to `total`')
 })
+
+test('a forked skill, which raises no agent.spawn, gets a row when its loop is first seen', async ($, on) => {
+  mocks(on)
+  on('agent.list', () => ({
+    value: [{ id: 'f1', description: 'code-review', label: 'code-review', type: 'code-review', status: 'running', kind: 'local_agent', taskStatus: 'running', startTime: Date.parse('2026-11-26T01:59:00Z'), cwd: '/repo', model: 'claude-opus-5-5' }] as never,
+  }))
+  on('turn.complete', () => ({ text: '' }) as never)
+  on('turn.step', async function* () {
+    const usage = { model: 'claude-opus-5-5', input_tokens: 30_000, output_tokens: 1_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+    return { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage } as never
+  })
+  await start($)
+  await step($, 'f1')
+  await step($, 'f1')
+  const text = await paneText($)
+  expect(text).toMatch(/Running · 1/)
+  expect(text).toMatch(/code-review/)
+  expect(text).toMatch(/31k/)
+
+  await finish($, 'f1')
+  expect(await paneText($)).not.toMatch(/Running · /)
+})
+
+test('a loop the engine does not list gets no row', async ($, on) => {
+  mocks(on)
+  on('agent.list', () => ({ value: [] as never }))
+  on('turn.step', async function* () {
+    const usage = { model: 'claude-opus-5-5', input_tokens: 30_000, output_tokens: 1_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+    return { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage } as never
+  })
+  await start($)
+  await step($, 'ghost')
+  expect(await paneText($)).not.toMatch(/Running · /)
+})
