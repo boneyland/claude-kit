@@ -35,9 +35,11 @@ describe('the key lists', () => {
     expect(README.slice(README.indexOf('### Playlists'))).toContain('New playlist')
   })
 
-  test('stop keeps the playlist, and S ends at as queued', () => {
+  test("stop keeps the playlist, and S ends at as queued in the Queue, not in Files", () => {
     expect(KEY_HELP).toContainEqual(['x', 'stop (the queue stays)'])
-    expect(KEY_HELP.find(([k]) => k === 'S')![1]).toContain('as queued')
+    expect(QUEUE_KEY_HELP.find(([k]) => k === 'S')![1]).toContain('as queued')
+    expect(FILES_KEY_HELP.find(([k]) => k === 'S')![1]).not.toContain('as queued')
+    expect(KEY_HELP.find(([k]) => k === 'S')![1]).not.toContain('as queued')
     expect(USAGE).toContain('stop (the queue stays)')
     expect(README).toContain('as queued')
   })

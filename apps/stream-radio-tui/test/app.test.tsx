@@ -1842,7 +1842,7 @@ describe('the key list', () => {
   })
 
   test('every description starts in the same column, the icons row too', async () => {
-    const { press, lines } = await show(100, PLAYING, '', '', { rows: 56 })
+    const { press, lines } = await show(100, PLAYING, '', '', { rows: 58 })
     await press('?')
     const starts = ['move', 'pause or resume', 'scroll the list', 'previous, pause or play, next, stop', 'seek there'].map(text => {
       const line = lines().find(l => l.includes(text)) ?? ''

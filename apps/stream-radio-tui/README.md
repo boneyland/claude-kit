@@ -53,7 +53,7 @@ The list has three tabs: **Files**, a folder browser to pick songs from, **Queue
 | `m` | the row's menu (also a right-click, or the `⋯` at the end of the cursor's row) |
 | `*` | favourite or unfavourite the picked songs, or the cursor's (a folder: every song in it, through subfolders); with no rows, the song playing. Favourites show `★` before the title |
 | `P` | add to playlist: a checklist of the playlists, `✓` when every song is in one, `–` when some are; `Enter` adds the missing songs or takes them all out and the checklist stays open; `+ New playlist…` makes one with the songs; `Esc` closes |
-| `S` | sort by the next field; after the last, back to `as queued` (also the `sort:` control on the tab row) |
+| `S` | sort by the next field; each tab's fields are below (also the `sort:` control on the tab row) |
 | `n` `p` | next or previous song |
 | `b` `f` | jump 10 seconds back or ahead (not in a live stream) |
 | `+` / `=`, `-` | volume up or down a step: about 3 dB, the same change at any level |
