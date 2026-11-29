@@ -1,6 +1,7 @@
 import React from 'react'
 import { Box } from 'ink'
 import { Text } from './Text'
+import { textWidth } from '@core/nowplaying'
 import type { Mode } from '../keys'
 import type { Tab } from './Tabs'
 
@@ -19,17 +20,18 @@ const FIRST = {
 }
 const SECOND = ['? all keys  Tab switch tabs  o go to  l resume  x stop  q quit (music keeps playing)', '? keys  Tab tabs  o go to  l resume  x stop  q quit']
 
-// The two lines of key hints, for the tab showing; shorter under 80 columns.
-export function Hints({ mode, isWide, tab = 'queue' }: { mode: Mode; isWide: boolean; tab?: Tab }) {
-  const at = isWide ? 0 : 1
+// The two lines of key hints, for the tab showing, in `width` columns: each
+// line in full where it fits, else its shorter form.
+export function Hints({ mode, width, tab = 'queue' }: { mode: Mode; width: number; tab?: Tab }) {
   const first = mode === 'list' && tab !== 'queue' ? FIRST[tab] : mode === 'filter' && tab === 'files' ? FIRST.filesFilter : FIRST[mode]
+  const fit = ([full, short]: readonly string[]) => (textWidth(full) <= width ? full : short)
   return (
     <Box flexDirection="column">
       <Text dimColor wrap="truncate-end">
-        {first[at]}
+        {fit(first)}
       </Text>
       <Text dimColor wrap="truncate-end">
-        {SECOND[at]}
+        {fit(SECOND)}
       </Text>
     </Box>
   )

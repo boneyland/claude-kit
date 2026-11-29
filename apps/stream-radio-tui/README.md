@@ -153,7 +153,7 @@ kitty keeps Shift-click for its own selection, so Shift-click never reaches the 
 
 ## Pictures
 
-In a window 80 or more columns wide, the right-hand column shows what plays from top to bottom:
+In a window 80 or more columns wide, the right-hand column shows what plays, from the top of the window to the bottom; the status line and key hints sit under the list beside it. The column takes 35% of the window, or, where pictures work, as much as a 16:9 video at 480 pixels high needs (about 97 of 213 columns in a maximised 1920-pixel window) as long as the list keeps 110 columns. From top to bottom:
 
 - **Album art**, in terminals that can draw pictures (see below). It is the art inside the song's file, else a `cover`, `folder`, `front` or `album` image (`.jpg`, `.jpeg`, `.png` or `.webp`) in its folder; for a YouTube video, its thumbnail. With none, a large ♪ in a frame shows in its place.
 - **The title**, the artist and album when the file has them, and the volume, repeat and shuffle.

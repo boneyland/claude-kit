@@ -11,9 +11,10 @@ import { trace as defaultTrace, type Trace } from '../trace'
 // and slower so a frame stays tens of KB. A frame is never decoded larger
 // than the art panel in pixels (see decodeSize), so the shared-memory limit
 // binds only where the panel is bigger than 480p (a large font, a HiDPI
-// screen); maximised at 1920×1080 the panel is about 648×360.
+// screen). The width has a cell's slack over 16:9's 854: the box is whole
+// cells, so 480 rows of 16:9 can take 855 (95 cells of 9).
 export type VideoLimits = { via: 'shm' | 'pty'; maxWidth: number; maxHeight: number; fps: number }
-export const VIDEO_SHM: VideoLimits = { via: 'shm', maxWidth: 854, maxHeight: 480, fps: 30 }
+export const VIDEO_SHM: VideoLimits = { via: 'shm', maxWidth: 864, maxHeight: 480, fps: 30 }
 export const VIDEO_PTY: VideoLimits = { via: 'pty', maxWidth: 320, maxHeight: 180, fps: 12 }
 
 // One video frame, RGB: one image, placed over a cols × rows box of cells.

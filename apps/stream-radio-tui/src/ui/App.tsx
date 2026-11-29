@@ -15,7 +15,8 @@ import { tilde, trackOf, useArt, useDuration, useHome, usePeaks, usePlayer, useR
 import type { Media } from '../media'
 import type { MouseSource } from '../mouse/sgr'
 import { MouseProvider, type Hit } from '../mouse/Clickable'
-import type { Graphics } from '../gfx/screen'
+import type { Graphics, VideoLimits } from '../gfx/screen'
+import type { Cell } from '../gfx/probe'
 import { firstRow } from './List'
 import { QueueView } from './QueueView'
 import { editCells, FilesView } from './FilesView'
@@ -49,6 +50,24 @@ const INTERRUPT_MS = 2000
 // Ink clears the whole screen at each frame that fills it.
 const FIXED_ROWS = 9
 const WIDE_COLUMNS = 80
+// The lines under the list: the text line, the rule, the status line and two
+// hint lines. In the wide layout they span the list's width, and the side
+// panel runs down beside them.
+const FOOTER_ROWS = 5
+
+// The side panel: 35% of the window, or, where the terminal shows pictures,
+// wide enough for a 16:9 video at its height limit (854×480 through shared
+// memory: 97 of 213 columns, maximised at 1920 px), as long as the list keeps
+// MIN_LIST_COLUMNS. Two columns go to the panel's border and padding.
+const SIDE_SHARE = 0.35
+const MIN_SIDE_COLUMNS = 28
+const MIN_LIST_COLUMNS = 110
+export function sideWidthOf(columns: number, pixels?: { cell: Cell; video: VideoLimits }): number {
+  const share = Math.max(MIN_SIDE_COLUMNS, Math.floor(columns * SIDE_SHARE))
+  if (!pixels) return share
+  const forVideo = Math.ceil((pixels.video.maxHeight * 16) / 9 / pixels.cell.width) + 2
+  return Math.max(share, Math.min(forVideo, columns - MIN_LIST_COLUMNS))
+}
 
 // What * and P act on, made when pressed (or when a menu opened): songs
 // (toExpand: Files rows, folders still to be expanded), or the song playing.
@@ -646,8 +665,11 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   useInput(onKey)
   useRawKeys(k => onKey('', { ...NO_KEY, [k]: true }))
 
-  const sideWidth = isWide ? Math.max(28, Math.floor(columns * 0.35)) : columns
+  const sideWidth = isWide ? sideWidthOf(columns, graphics) : columns
   const listWidth = isWide ? columns - sideWidth : columns
+  // help is full width; otherwise, wide, the footer is under the list alone
+  const isPanelToBottom = isWide && mode !== 'help'
+  const footerWidth = isPanelToBottom ? listWidth : columns
   const listHeight = Math.max(1, lines - FIXED_ROWS - (isWide ? 0 : NOW_PLAYING_ROWS + 1))
   // The lines between the title and the text line: the list and the pane.
   const bodyHeight = listHeight + 2 + (isWide ? 0 : NOW_PLAYING_ROWS + 1)
@@ -661,9 +683,9 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   const newName = newNameRef.current
   const textLine =
     mode === 'name' && newName ? (
-      <NamePrompt label="New playlist name: " line={newName} width={columns} />
+      <NamePrompt label="New playlist name: " line={newName} width={footerWidth} />
     ) : mode === 'name' && pl.prompt ? (
-      <NamePrompt label={pl.prompt.label} line={pl.prompt.line} width={columns} />
+      <NamePrompt label={pl.prompt.label} line={pl.prompt.line} width={footerWidth} />
     ) : mode === 'open' ? (
       'go to a folder or URL · Enter goes there · Esc leaves it'
     ) : (
@@ -919,6 +941,14 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
         : (tab === 'queue' ? picked : tab === 'playlists' ? plSel.picked : fSel.picked).length
         ? `${(tab === 'queue' ? picked : tab === 'playlists' ? plSel.picked : fSel.picked).length} picked · Space picks/unpicks · Esc clears`
         : notice
+  const footer = (
+    <>
+      <Text wrap="truncate-end">{textLine}</Text>
+      <Text dimColor>{'─'.repeat(footerWidth)}</Text>
+      <Text wrap="truncate-end">{statusLine || ' '}</Text>
+      <Hints mode={mode} width={footerWidth} tab={tab} />
+    </>
+  )
   return (
     <Settling.Provider value={isSettling}>
       <Box flexDirection="column" width={columns}>
@@ -926,10 +956,13 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
         {mode === 'help' ? (
           <Help top={helpTopRef.current} height={bodyHeight} width={columns} tab={tab} />
         ) : isWide ? (
-          <Box flexDirection="row" height={listHeight + 2}>
-            {list}
+          <Box flexDirection="row" height={listHeight + 2 + FOOTER_ROWS}>
+            <Box flexDirection="column" width={listWidth}>
+              <Box height={listHeight + 2}>{list}</Box>
+              {footer}
+            </Box>
             <Box borderStyle="single" borderTop={false} borderBottom={false} borderRight={false} paddingLeft={1} width={sideWidth}>
-              <NowPlaying view={view} duration={duration} width={sideWidth - 2} isFavourite={favs.has(playingPath)} onAction={handle} onVolume={onVolume} onSeek={onSeek} full={{ height: listHeight + 2, tags, peaks, pixels: graphics ? { graphics, art, video } : undefined }} />
+              <NowPlaying view={view} duration={duration} width={sideWidth - 2} isFavourite={favs.has(playingPath)} onAction={handle} onVolume={onVolume} onSeek={onSeek} full={{ height: listHeight + 2 + FOOTER_ROWS, tags, peaks, pixels: graphics ? { graphics, art, video } : undefined }} />
             </Box>
           </Box>
         ) : (
@@ -940,10 +973,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
             <Box height={listHeight + 2}>{list}</Box>
           </Box>
         )}
-        <Text wrap="truncate-end">{textLine}</Text>
-        <Text dimColor>{'─'.repeat(columns)}</Text>
-        <Text wrap="truncate-end">{statusLine || ' '}</Text>
-        <Hints mode={mode} isWide={isWide} tab={tab} />
+        {isPanelToBottom ? null : footer}
       </Box>
     </Settling.Provider>
   )

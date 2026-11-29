@@ -10,7 +10,8 @@ import { moveBy, moveTo } from '@core/queue'
 import { DEFAULT_CONFIG } from '../src/config'
 import { memoryStore, nodeHost } from '../src/host-node'
 import type { Session } from '../src/session'
-import { App } from '../src/ui/App'
+import { App, sideWidthOf } from '../src/ui/App'
+import { VIDEO_PTY, VIDEO_SHM } from '../src/gfx/screen'
 import type { Media } from '../src/media'
 import type { Wave } from '../src/media/peaks'
 import { kittyGraphics, type Graphics } from '../src/gfx/screen'
@@ -225,8 +226,26 @@ afterEach(() => {
   vi.mocked(player.mpv).mockImplementation(defaultMpv as typeof player.mpv)
 })
 
+describe('side panel width', () => {
+  const cell = { width: 9, height: 20 }
+  test('maximised at 1920 px (213 columns of 9 px): wide enough for 16:9 at 480 rows', () => {
+    const side = sideWidthOf(213, { cell, video: VIDEO_SHM })
+    expect(side).toBe(97)
+    // the picture's columns (less border and padding) span 16:9 at 480 px
+    expect((side - 2) * cell.width).toBeGreaterThanOrEqual((480 * 16) / 9)
+  })
+  test('the list keeps 110 columns; never under 35%', () => {
+    expect(sideWidthOf(180, { cell, video: VIDEO_SHM })).toBe(70)
+    expect(sideWidthOf(140, { cell, video: VIDEO_SHM })).toBe(49)
+  })
+  test('without pictures, or through the pty, 35% as before', () => {
+    expect(sideWidthOf(213)).toBe(74)
+    expect(sideWidthOf(213, { cell, video: VIDEO_PTY })).toBe(74)
+  })
+})
+
 describe('drawing', () => {
-  test('at 100 columns: the list on the left, now playing beside it, both hint lines', async () => {
+  test('at 100 columns: the list on the left, now playing beside it to the bottom, the short hints under the list', async () => {
     const { lines } = await show(100)
     // the length comes from mpv after the first draw; a cold first test can outlast the tick
     await vi.waitFor(() => expect(lines().join('\n')).toMatch(/2:41 ━+─* 4:05/))
@@ -242,9 +261,22 @@ describe('drawing', () => {
     expect(all.join('\n')).toContain('vol 60%')
     expect(all.join('\n')).toContain('repeat all')
     expect(all.join('\n')).toContain('shuffle off')
-    expect(lineOf(all, /space pause.*n\/p next\/prev.*\/ filter/)).toBeGreaterThan(heading)
-    expect(lineOf(all, /\? all keys.*o go to.*l resume.*x stop.*q quit/)).toBeGreaterThan(heading)
+    // the full hints don't fit the list's 65 columns
+    const keys = lineOf(all, /\? keys {2}Tab tabs {2}o go to.*l resume.*x stop.*q quit/)
+    expect(lineOf(all, /space pause {2}u\/d move.*P playlist/)).toBe(keys - 1)
+    expect(all.join('\n')).not.toContain('? all keys')
+    // the panel's border runs beside the rule and the hints, to the last line
+    expect(all[lineOf(all, /^─{10,}/)]).toMatch(/^─{65}│/)
+    expect(all[keys]).toContain('│')
     expect(all.every(l => [...l].length <= 100)).toBe(true)
+  })
+
+  test('wide enough, the hints under the list are the full ones', async () => {
+    const { lines } = await show(200)
+    await vi.waitFor(() => expect(lines().join('\n')).toContain('? all keys'))
+    const all = lines()
+    const keys = lineOf(all, /\? all keys.*o go to.*l resume.*x stop.*q quit/)
+    expect(all[keys - 1]).toMatch(/space pause.*n\/p next\/prev.*\/ filter/)
   })
 
   test('under 80 columns now playing stacks above the list', async () => {
@@ -294,8 +326,8 @@ describe('drawing', () => {
   test("a start failure's reason shows on the status line, above the hints", async () => {
     const { lines } = await show(100, {}, 'mpv: not found')
     const all = lines()
-    const hint = lineOf(all, /space pause/)
-    expect(all[hint - 1]).toContain('mpv: not found')
+    const hint = lineOf(all, /\? (all )?keys/)
+    expect(all[hint - 2]).toContain('mpv: not found')
   })
 })
 
@@ -325,8 +357,9 @@ describe('pane', () => {
     const wave = all.findIndex(l => BRAILLE.test(l))
     expect(all[wave - 1]).toMatch(/2:41\s+4:05/)
     expect(all.join('\n')).not.toContain('━')
-    // the pane runs down to the line above the text line
-    expect(all[wave + 4]).not.toContain('│')
+    // the pane runs down beside the hints to the last line
+    expect(wave + 4).toBe(all.length)
+    expect(all.at(-1)).toMatch(/q quit.*│/)
   })
 
   test('until the waveform is ready the bar shows', async () => {
@@ -1411,7 +1444,7 @@ describe('queue editing', () => {
     },
   }
   const SHIFT_DOWN = '\x1b[1;2B'
-  const status = (all: string[]) => all[lineOf(all, /^─+$/) + 1] ?? ''
+  const status = (all: string[]) => all[lineOf(all, /^─{10,}/) + 1] ?? ''
 
   test('C once only asks; C again clears the queue and stops', async () => {
     const { press, lines, host, session } = await show(100, FIVE)
@@ -1598,7 +1631,7 @@ describe('review fixes', () => {
       current: 0,
     },
   }
-  const status = (all: string[]) => all[lineOf(all, /^─+$/) + 1] ?? ''
+  const status = (all: string[]) => all[lineOf(all, /^─{10,}/) + 1] ?? ''
 
   test('a menu item drawn over a row takes the click, not the row', async () => {
     const { rightClick, click, where, host, session, lines } = await show(100, LONG5)
@@ -1897,7 +1930,7 @@ describe('audit fixes', () => {
 })
 
 describe('the Playlists tab', () => {
-  const status = (all: string[]) => all[lineOf(all, /^─+$/) + 1] ?? ''
+  const status = (all: string[]) => all[lineOf(all, /^─{10,}/) + 1] ?? ''
   const DEL = '\x1b[3~'
   const HISTORY = nodePath.join(STATE, 'history.jsonl')
   const REMEMBER = nodePath.join(STATE, 'tui-playlists.json')
@@ -2007,7 +2040,7 @@ describe('the Playlists tab', () => {
     const ALT_UP = '\x1b[1;3A'
     const ALT_DOWN = '\x1b[1;3B'
     const order = (file: string) => [...nodeFs.readFileSync(file, 'utf8').matchAll(/^\/m\/(\w+)\.mp3$/gm)].map(m => m[1])
-    const status = (all: string[]) => all[lineOf(all, /^─+$/) + 1] ?? ''
+    const status = (all: string[]) => all[lineOf(all, /^─{10,}/) + 1] ?? ''
     // opens Road trip (r1, r2, r3), the cursor on its first song
     async function road(files: Record<string, string> = FILES, fsDelayMs?: number) {
       const ui = await open(files, fsDelayMs)
