@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { openDecoder, runVideo, START_LEAD_S, videoArgs, type Decoder } from '../src/media/video'
+import { openDecoder, runVideo, START_LEAD_S, TICK_AFTER_DUE, videoArgs, type Decoder } from '../src/media/video'
 import { fakeSpawn } from './fake-spawn'
 
 const job = { target: '/m/clip.mp4', start: 12.5, width: 4, height: 2, fps: 10 }
@@ -69,9 +69,20 @@ function fakeDecoder(start: number, opened: number[], frames = Infinity) {
   return d
 }
 
+// A timer run by hand: tick() fires the one waiting; delays() are the waits asked for.
 function manualTimers() {
   let fn: (() => void) | undefined
-  return { timers: { every: (_ms: number, f: () => void) => ((fn = f), () => void (fn = undefined)) }, tick: () => fn?.(), isRunning: () => !!fn }
+  const asked: number[] = []
+  return {
+    timers: { after: (ms: number, f: () => void) => ((fn = f), asked.push(ms), () => void (fn = undefined)) },
+    tick: () => {
+      const f = fn
+      fn = undefined
+      f?.()
+    },
+    isRunning: () => !!fn,
+    delays: () => asked,
+  }
 }
 
 describe('runVideo', () => {
@@ -160,6 +171,16 @@ describe('runVideo', () => {
     now = { seconds: 60, epoch: 1 }
     t.tick()
     expect(opened[1]).toBeCloseTo(60 + 1.2 + 0.1)
+  })
+  test('each tick comes a little after the next frame is due, not on a fixed beat', () => {
+    const t = manualTimers()
+    let now = { seconds: 5, epoch: 0 }
+    runVideo({ open: s => fakeDecoder(s, []), clock: () => now, show: () => undefined, fps: 10, onFail: () => undefined, timers: t.timers })
+    t.tick() // opens at 5 + the lead
+    now = { seconds: 5 + START_LEAD_S + 0.05, epoch: 0 }
+    t.tick() // frame 0 shown; frame 1 is due in 50 ms
+    expect(t.delays().at(-1)).toBeCloseTo(50 + 100 * TICK_AFTER_DUE)
+    expect(t.isRunning()).toBe(true)
   })
   test('a jump starts a new decode at the new position', () => {
     const opened: number[] = []

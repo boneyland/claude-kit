@@ -64,6 +64,21 @@ const POLL_MS = 500
 // An answer this far from where the clock had got to is a jump: a seek, or
 // the same song from the start.
 const JUMP_S = 1
+// Answers wobble by 10-30 ms (the sound's buffer, an answer read late), and
+// a clock set to each would step back and forth across frames, skipping
+// one. A difference under SNAP_S is eased in, CLOCK_EASE of it per answer;
+// a bigger one is taken at once.
+const SNAP_S = 0.1
+export const CLOCK_EASE = 0.25
+
+// Where the clock goes on an answer from the player, given where it had got to.
+export function heard(was: { seconds: number; epoch: number } | undefined, answer: number): { seconds: number; epoch: number } {
+  if (!was) return { seconds: answer, epoch: 0 }
+  const d = answer - was.seconds
+  if (Math.abs(d) > JUMP_S) return { seconds: answer, epoch: was.epoch + 1 }
+  if (Math.abs(d) > SNAP_S) return { seconds: answer, epoch: was.epoch }
+  return { seconds: was.seconds + d * CLOCK_EASE, epoch: was.epoch }
+}
 
 // The player's position as the video loop reads it (see Clock), asked of mpv
 // every POLL_MS and run on from the last answer while playing. A pause stops
@@ -88,15 +103,20 @@ export function usePlayerClock(h: Host, isPaused: boolean, isOn: boolean): Clock
   useEffect(() => {
     if (!isOn) return
     let isLive = true
-    const ask = () =>
-      mpv(h, ['get_property', 'time-pos'])
+    const ask = () => {
+      const sent = performance.now()
+      return mpv(h, ['get_property', 'time-pos'])
         .then(reply => {
           if (!isLive || typeof reply?.data !== 'number') return
-          const was = clock()
-          const epoch = !was ? 0 : Math.abs(reply.data - was.seconds) > JUMP_S ? was.epoch + 1 : was.epoch
-          state.current = { seconds: reply.data, at: performance.now(), epoch, isPaused: paused.current }
+          // the answer is where the player was about halfway through the
+          // round trip, not when it was read (later, if the TUI was busy)
+          const at = (sent + performance.now()) / 2
+          const s = state.current
+          const was = s && { seconds: s.isPaused ? s.seconds : s.seconds + (at - s.at) / 1000, epoch: s.epoch }
+          state.current = { ...heard(was, reply.data), at, isPaused: paused.current }
         })
         .catch(() => undefined)
+    }
     void ask()
     const timer = setInterval(() => void ask(), POLL_MS)
     return () => {

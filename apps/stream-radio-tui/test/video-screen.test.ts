@@ -8,7 +8,7 @@ import { parseProbeReply, probeQuery } from '../src/gfx/probe'
 import { kittyGraphics, syncedStdout, VIDEO_PTY, VIDEO_SHM } from '../src/gfx/screen'
 import { EventEmitter } from 'node:events'
 import { probeObject, shmRing } from '../src/gfx/shm'
-import { videoTrack } from '../src/ui/Video'
+import { CLOCK_EASE, heard, videoTrack } from '../src/ui/Video'
 import { decodeSize } from '../src/media/video'
 import { keyAction, NO_KEY } from '../src/keys'
 
@@ -195,5 +195,20 @@ describe('the v key', () => {
   test('switches video in the list, and types a v in a text line', () => {
     expect(keyAction('v', NO_KEY, 'list')).toEqual({ kind: 'video' })
     expect(keyAction('v', NO_KEY, 'filter')).toEqual({ kind: 'lineEdit', edit: { kind: 'insert', text: 'v' } })
+  })
+})
+
+describe('the player clock', () => {
+  test('a first answer is taken as it is', () => {
+    expect(heard(undefined, 12)).toEqual({ seconds: 12, epoch: 0 })
+  })
+  test('a small difference is eased in, so the picture does not lurch at every answer', () => {
+    const next = heard({ seconds: 10, epoch: 2 }, 10.02)
+    expect(next.epoch).toBe(2)
+    expect(next.seconds).toBeCloseTo(10 + 0.02 * CLOCK_EASE)
+  })
+  test('a bigger one is taken at once, and a jump starts a new epoch', () => {
+    expect(heard({ seconds: 10, epoch: 2 }, 10.5)).toEqual({ seconds: 10.5, epoch: 2 })
+    expect(heard({ seconds: 10, epoch: 2 }, 40)).toEqual({ seconds: 40, epoch: 3 })
   })
 })

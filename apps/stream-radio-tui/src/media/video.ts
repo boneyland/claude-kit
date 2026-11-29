@@ -144,13 +144,19 @@ export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spaw
 // there. undefined while it isn't known.
 export type Clock = () => { seconds: number; epoch: number } | undefined
 
-type Timers = { every(ms: number, fn: () => void): () => void }
+type Timers = { after(ms: number, fn: () => void): () => void }
 const realTimers: Timers = {
-  every(ms, fn) {
-    const id = setInterval(fn, ms)
-    return () => clearInterval(id)
+  after(ms, fn) {
+    const id = setTimeout(fn, ms)
+    return () => clearTimeout(id)
   },
 }
+
+// A tick comes this much of a frame after the next frame is due. A fixed
+// beat drifts against the frames (33 ms against 33.3), and where it lands on
+// the moment a frame is due, a tick a little late skips that frame. A
+// quarter of a frame after leaves room either side.
+export const TICK_AFTER_DUE = 0.25
 
 // Further behind than this, the decode starts over at the position rather
 // than decoding its way there.
@@ -187,6 +193,7 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
   let lead = START_LEAD_S
   let openedAt = 0
   let shownAt = -Infinity
+  let cancel = () => undefined as void
   const restart = (at: number) => {
     dec?.kill()
     dec = open(at + lead)
@@ -202,7 +209,7 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
   const stop = () => {
     if (isStopped) return
     isStopped = true
-    stopTimer()
+    cancel()
     dec?.kill()
   }
   const tick = () => {
@@ -248,6 +255,19 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
       onFail()
     }
   }
-  const stopTimer = timers.every(Math.max(10, Math.round(1000 / fps)), () => safely(tick))
+  // the wait to the next tick: to a little after the next frame is due, at
+  // most a frame (a frame not coming yet, a pause), at least a few ms
+  const frameMs = 1000 / fps
+  const untilNext = () => {
+    const now = clock()
+    if (!now || !dec) return frameMs
+    const due = (start + read / fps - now.seconds) * 1000 + TICK_AFTER_DUE * frameMs
+    return Math.min(frameMs, Math.max(4, due))
+  }
+  const loop = () => {
+    safely(tick)
+    if (!isStopped) cancel = timers.after(untilNext(), loop)
+  }
+  cancel = timers.after(0, loop)
   return stop
 }
