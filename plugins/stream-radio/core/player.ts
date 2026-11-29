@@ -905,6 +905,8 @@ function launch(h: Host, config: PlayerConfig, q: StoredQueue, at: At, retryClie
       const argv = [
         player,
         '--no-video',
+        // where the script turns video on (a video with no sound), it goes nowhere
+        '--vo=null',
         '--no-input-terminal',
         '--idle=no',
         // Repeat as set, whatever your mpv.conf loops; a stream plays on.
