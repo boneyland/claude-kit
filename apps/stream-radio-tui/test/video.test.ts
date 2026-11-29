@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { openDecoder, runVideo, videoArgs, type Decoder } from '../src/media/video'
+import { openDecoder, runVideo, START_LEAD_S, videoArgs, type Decoder } from '../src/media/video'
 import { fakeSpawn } from './fake-spawn'
 
 const job = { target: '/m/clip.mp4', start: 12.5, width: 4, height: 2, fps: 10 }
@@ -82,11 +82,14 @@ describe('runVideo', () => {
     const t = manualTimers()
     let now = { seconds: 5, epoch: 0 }
     runVideo({ open: s => (decs.push(fakeDecoder(s, opened)), decs.at(-1)!), clock: () => now, show: f => shown.push(f[0]), fps: 10, onFail: () => undefined, timers: t.timers })
-    t.tick() // opens at 5
-    expect(opened).toEqual([5])
+    t.tick() // opens a little ahead, so its first frame is ready on time
+    expect(opened).toEqual([5 + START_LEAD_S])
+    t.tick() // not due yet
+    expect(shown).toEqual([])
+    now = { seconds: 5 + START_LEAD_S, epoch: 0 }
     t.tick() // frame 0
     expect(shown).toEqual([0])
-    now = { seconds: 5.35, epoch: 0 }
+    now = { seconds: 5 + START_LEAD_S + 0.35, epoch: 0 }
     t.tick() // frame 3: 1 and 2 read and dropped
     expect(shown).toEqual([0, 3])
     expect(decs[0].n()).toBe(4)
@@ -108,18 +111,55 @@ describe('runVideo', () => {
       kill: () => undefined,
     }
     let now = { seconds: 5, epoch: 0 }
-    runVideo({ open: () => dec, clock: () => now, show: f => shown.push(f[0]), fps: 10, onFail: () => undefined, timers: t.timers })
-    t.tick() // opens at 5; mpv is still starting
-    now = { seconds: 5.5, epoch: 0 }
+    let ms = 0
+    runVideo({ open: () => dec, clock: () => now, show: f => shown.push(f[0]), fps: 10, onFail: () => undefined, timers: t.timers, now: () => ms })
+    t.tick() // opens at 5 + the lead; mpv is slower than that to start
+    now = { seconds: 5 + START_LEAD_S + 0.5, epoch: 0 }
+    ms = 300
     t.tick()
     expect(shown).toEqual([])
-    avail = 3 // frames come between ticks
+    avail = 3 // frames come between ticks: read, but too late to show
     ready?.()
-    expect(shown).toEqual([2])
+    expect(shown).toEqual([])
     avail = 10
     ready?.()
-    expect(shown).toEqual([2, 5])
+    expect(shown).toEqual([5]) // caught up: shown, with no rush through 0-4
     expect(n).toBe(6) // and no further than the position
+  })
+  test('a decode that stays behind still shows what it has, now and then', () => {
+    const t = manualTimers()
+    const shown: number[] = []
+    let n = 0
+    let avail = 0
+    let ms = 0
+    let seconds = 10
+    // frames come at the rate they play, but 2 s behind the position
+    const dec: Decoder = { read: () => (n < avail ? Buffer.from([n++]) : null), ended: false, failed: false, kill: () => undefined }
+    runVideo({ open: () => dec, clock: () => ({ seconds, epoch: 0 }), show: f => shown.push(f[0]), fps: 10, onFail: () => undefined, timers: t.timers, now: () => ms })
+    t.tick() // opens at 10 + the lead
+    for (; ms < 2500; ms += 100) {
+      seconds = 10 + START_LEAD_S + 2 + ms / 1000
+      avail++
+      t.tick()
+    }
+    expect(shown.length).toBeGreaterThanOrEqual(2)
+    expect(shown.length).toBeLessThanOrEqual(3)
+  })
+  test('the next decode opens ahead by how long the last took to give its first frame', () => {
+    const t = manualTimers()
+    const opened: number[] = []
+    let ms = 0
+    let now = { seconds: 5, epoch: 0 }
+    let ready = false
+    runVideo({ open: s => { opened.push(s); ready = false; return { read: () => (ready ? Buffer.from([0]) : null), ended: false, failed: false, kill: () => undefined } }, clock: () => now, show: () => undefined, fps: 10, onFail: () => undefined, timers: t.timers, now: () => ms })
+    t.tick()
+    ms = 1200 // mpv took 1.2 s
+    now = { seconds: 6.2, epoch: 0 }
+    ready = true
+    t.tick()
+    now = { seconds: 60, epoch: 1 }
+    t.tick()
+    expect(opened[1]).toBeCloseTo(60 + 1.2 + 0.1)
   })
   test('a jump starts a new decode at the new position', () => {
     const opened: number[] = []
@@ -131,7 +171,7 @@ describe('runVideo', () => {
     t.tick()
     now = { seconds: 60, epoch: 1 }
     t.tick()
-    expect(opened).toEqual([5, 60])
+    expect(opened).toEqual([5 + START_LEAD_S, 60 + START_LEAD_S])
     expect(decs[0].killed).toBe(true)
   })
   test('a decode far behind the position starts over there', () => {
@@ -141,10 +181,12 @@ describe('runVideo', () => {
     // a decode that has given one frame and has no more yet
     runVideo({ open: s => fakeDecoder(s, opened, 1), clock: () => now, show: () => undefined, fps: 10, onFail: () => undefined, timers: t.timers })
     t.tick()
+    now = { seconds: START_LEAD_S, epoch: 0 }
     t.tick()
     now = { seconds: 30, epoch: 0 }
     t.tick()
-    expect(opened).toEqual([0, 30])
+    expect(opened[0]).toBe(START_LEAD_S)
+    expect(opened[1]).toBeCloseTo(30.2) // its first frame came at once: the least lead
   })
   test('nothing known of the position: nothing opens', () => {
     const opened: number[] = []
@@ -165,8 +207,10 @@ describe('runVideo', () => {
   test('a throw while showing stops the video, not the TUI', () => {
     const t = manualTimers()
     let failed = 0
-    runVideo({ open: s => fakeDecoder(s, []), clock: () => ({ seconds: 0, epoch: 0 }), show: () => { throw new Error('x') }, fps: 10, onFail: () => failed++, timers: t.timers })
+    let seconds = 0
+    runVideo({ open: s => fakeDecoder(s, []), clock: () => ({ seconds, epoch: 0 }), show: () => { throw new Error('x') }, fps: 10, onFail: () => failed++, timers: t.timers })
     t.tick()
+    seconds = START_LEAD_S
     expect(() => t.tick()).not.toThrow()
     expect(failed).toBe(1)
   })

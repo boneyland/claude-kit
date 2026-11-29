@@ -156,25 +156,44 @@ const realTimers: Timers = {
 // than decoding its way there.
 const MAX_BEHIND_S = 10
 
+// mpv takes a moment to give its first frame (0.3-0.5 s for a local file,
+// more for a URL). A decode opens this far ahead of the position, so that
+// frame is ready when it's due rather than late. After the first decode, the
+// lead is how long the last one took, plus LEAD_MARGIN_S, within the bounds.
+export const START_LEAD_S = 0.5
+const LEAD_MARGIN_S = 0.1
+const LEAD_BOUNDS_S = [0.2, 3] as const
+
+// Behind the position, frames are read but not shown until the picture has
+// caught up, so it doesn't rush through them. A decode that stays behind
+// still shows what it has this often.
+const BEHIND_SHOW_MS = 1000
+
 // Shows, at each tick, the frame for the player's position: frames before it
-// are read and dropped, frames after it wait in the pipe. Behind (mpv starting
-// up, a busy moment), frames are also read as they come rather than one a
-// tick, so the picture catches up with the sound instead of staying late. Paused, the clock
-// stands still and so does the picture. A jump, or a decode too far behind,
-// starts a new decode at the position. A decode that ends without a frame
-// calls onFail and the loop stops. Returns the stop.
-export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(frame: Buffer): void; fps: number; onFail(): void; timers?: Timers }): () => void {
-  const { open, clock, show, fps, onFail, timers = realTimers } = o
+// are read and dropped, frames after it wait in the pipe. A decode opens a
+// little ahead of the position (see START_LEAD_S), so its first frame is on
+// time. Behind anyway (a busy moment), frames are read as they come rather
+// than one a tick, and the picture holds until it has caught up. Paused, the
+// clock stands still and so does the picture. A jump, or a decode too far
+// behind, starts a new decode at the position. A decode that ends without a
+// frame calls onFail and the loop stops. Returns the stop.
+export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(frame: Buffer): void; fps: number; onFail(): void; timers?: Timers; now?: () => number }): () => void {
+  const { open, clock, show, fps, onFail, timers = realTimers, now: ms = () => performance.now() } = o
   let dec: Decoder | undefined
   let start = 0
   let read = 0 // frames read from this decode
   let epoch = -1
   let isStopped = false
+  let lead = START_LEAD_S
+  let openedAt = 0
+  let shownAt = -Infinity
   const restart = (at: number) => {
     dec?.kill()
-    dec = open(at)
-    start = at
+    dec = open(at + lead)
+    start = at + lead
     read = 0
+    openedAt = ms()
+    shownAt = openedAt
     const mine = dec
     mine.onReady?.(() => {
       if (dec === mine) safely(pump)
@@ -195,7 +214,7 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     }
     const want = Math.floor((now.seconds - start) * fps)
     // behind what is shown (a seek back the clock missed), or far ahead
-    if (want < read - 1 - fps || (read > 0 && want - read > MAX_BEHIND_S * fps)) return restart(now.seconds)
+    if (read > 0 && (want < read - 1 - fps || want - read > MAX_BEHIND_S * fps)) return restart(now.seconds)
     pump()
   }
   // reads to the frame for the position, and shows it
@@ -207,11 +226,15 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     while (read <= want) {
       const frame = dec.read()
       if (!frame) break
+      if (read === 0) lead = Math.min(LEAD_BOUNDS_S[1], Math.max(LEAD_BOUNDS_S[0], (ms() - openedAt) / 1000 + LEAD_MARGIN_S))
       read++
       last = frame
     }
-    if (last) show(last)
-    else if (dec.failed) {
+    // the frame due now, or, behind, now and then
+    if (last && (read - 1 >= want || ms() - shownAt >= BEHIND_SHOW_MS)) {
+      shownAt = ms()
+      show(last)
+    } else if (!last && dec.failed) {
       stop()
       onFail()
     }
