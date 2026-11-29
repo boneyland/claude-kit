@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, useApp, useInput } from 'ink'
 import { Text } from './Text'
 import { nextRepeat, stepVolume } from '@core/nowplaying'
-import { addToQueue, CONNECTING, expandEntries, LOADING, pick, playQueue, resumeQueue, seek, setRepeat, setVolume, step, stopPlaying, toggleShuffle, togglePause } from '@core/player'
+import { addToQueue, CONNECTING, mpv, expandEntries, LOADING, pick, playQueue, resumeQueue, seek, setRepeat, setVolume, step, stopPlaying, toggleShuffle, togglePause } from '@core/player'
 import { createPlaylist, listMtime } from '@core/libraryFile'
 import { FAVOURITES, type Song } from '@core/library'
 import { checklistRows, playingSong, toggleFavourite, toggleIn, type ChecklistRow } from '@core/library-actions'
@@ -106,8 +106,10 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   const videoTrack = useVideoTrack(h, track, view.playing, view.elapsed, !!graphics && isWide && isVideoOn)
   const isVideoShown = videoTrack.has && failedVideo !== trackKey
   const clock = usePlayerClock(h, view.isPaused, isVideoShown, trackKey)
+  // stable, as the video's decode restarts when it changes
+  const askPlayer = useCallback((cmd: readonly unknown[]) => mpv(h, cmd), [h])
   const video = videoTrack.has && isVideoShown
-    ? { target: trackKey, aspect: videoTrack.aspect, clock, player: session.config.player, client: session.config.androidClient ? 'android' : undefined, onFail: () => setFailedVideo(trackKey) }
+    ? { target: trackKey, aspect: videoTrack.aspect, clock, player: session.config.player, client: session.config.androidClient ? 'android' : undefined, ask: askPlayer, onFail: () => setFailedVideo(trackKey) }
     : undefined
   // Read by the key handler through .current: see useRefState.
   const [modeRef, setMode] = useRefState<Mode>('list')

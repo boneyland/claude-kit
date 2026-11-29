@@ -8,6 +8,7 @@ import { Waveform, WAVEFORM_ROWS } from './Waveform'
 import { Art } from './Art'
 import { Video } from './Video'
 import type { Clock } from '../media/video'
+import type { Ask } from './Video'
 import type { ArtState } from './hooks'
 import type { Graphics } from '../gfx/screen'
 import type { Wave } from '../media/peaks'
@@ -37,7 +38,7 @@ export function progress(elapsed: number, duration: number, width: number): stri
 // With `pixels`, the art at the top and the waveform in pixels.
 // With `video`, the playing thing's video in the art's place (the art until its first frame).
 export type Full = { height: number; tags: { artist: string; album: string }; peaks?: Wave; pixels?: { graphics: Graphics; art: ArtState; video?: VideoOn } }
-export type VideoOn = { target: string; aspect: number; clock: Clock; player?: string; client?: string; onFail(): void }
+export type VideoOn = { target: string; aspect: number; clock: Clock; player?: string; client?: string; ask?: Ask; onFail(): void }
 
 // Title, second line, tags, controls, settings: what the art leaves room for.
 const DETAIL_ROWS = 5
@@ -127,7 +128,7 @@ function Picture({ pixels, cols, rows }: { pixels: NonNullable<Full['pixels']>; 
   const art = <Art art={pixels.art} cols={cols} rows={rows} graphics={pixels.graphics} />
   const v = pixels.video
   if (!v) return art
-  return <Video key={v.target} graphics={pixels.graphics} cols={cols} rows={rows} target={v.target} aspect={v.aspect} clock={v.clock} player={v.player} client={v.client} onFail={v.onFail} waiting={art} />
+  return <Video key={v.target} graphics={pixels.graphics} cols={cols} rows={rows} target={v.target} aspect={v.aspect} clock={v.clock} player={v.player} client={v.client} ask={v.ask} onFail={v.onFail} waiting={art} />
 }
 
 // What plays, with ▶ or ⏸ and then ★ before it: ★ when it is a favourite, a

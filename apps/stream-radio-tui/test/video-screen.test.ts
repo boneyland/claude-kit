@@ -8,7 +8,7 @@ import { parseProbeReply, probeQuery } from '../src/gfx/probe'
 import { kittyGraphics, syncedStdout, VIDEO_PTY, VIDEO_SHM } from '../src/gfx/screen'
 import { EventEmitter } from 'node:events'
 import { probeObject, shmRing } from '../src/gfx/shm'
-import { CLOCK_EASE, heard, videoTrack } from '../src/ui/Video'
+import { CLOCK_EASE, heard, playerStream, videoTrack } from '../src/ui/Video'
 import { decodeSize } from '../src/media/video'
 import { keyAction, NO_KEY } from '../src/keys'
 
@@ -231,5 +231,56 @@ describe('the player clock', () => {
   test('a bigger one is taken at once, and a jump starts a new epoch', () => {
     expect(heard({ seconds: 10, epoch: 2 }, 10.5)).toEqual({ seconds: 10.5, epoch: 2 })
     expect(heard({ seconds: 10, epoch: 2 }, 40)).toEqual({ seconds: 40, epoch: 3 })
+  })
+})
+
+describe('playerStream', () => {
+  const target = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+  const RESULT = 'user-data/mpv/ytdl/json-subprocess-result'
+  const formats = [{ format_id: '395', height: 240, fps: 30, vcodec: 'av01', acodec: 'none', tbr: 95, url: 'https://cdn.example/395', http_headers: { A: '1' } }]
+  const result = (id: string) => ({ data: { status: 0, stdout: JSON.stringify({ id, formats }) } })
+  // answers in turn, per property; the last answer repeats
+  const player = (answers: Record<string, ({ data: unknown } | undefined)[]>) => {
+    const asked: string[] = []
+    const ask = async (cmd: readonly unknown[]) => {
+      const name = String(cmd[1])
+      asked.push(name)
+      const list = answers[name] ?? [undefined]
+      return list.length > 1 ? list.shift() : list[0]
+    }
+    return { ask, asked }
+  }
+  const opts = { isLive: () => true, wait: async () => undefined }
+  test("waits for the player's yt-dlp answer for this video, and picks from it", async () => {
+    const { ask } = player({ [RESULT]: [undefined, undefined, result('aqz-KE-bpKQ')] })
+    expect(await playerStream(ask, target, 240, opts)).toEqual({ url: 'https://cdn.example/395', headers: { A: '1' } })
+  })
+  test("another video's answer (the last track's) is waited past", async () => {
+    const { ask } = player({ [RESULT]: [result('someoneelse'), result('aqz-KE-bpKQ')] })
+    expect((await playerStream(ask, target, 240, opts))?.url).toBe('https://cdn.example/395')
+  })
+  test('the player plays with no answer to read (an mpv without it): null, for yt-dlp', async () => {
+    const { ask } = player({ 'time-pos': [undefined, { data: 1.5 }] })
+    expect(await playerStream(ask, target, 240, opts)).toBeNull()
+  })
+  test("the player's yt-dlp failed: null", async () => {
+    const { ask } = player({ [RESULT]: [{ data: { status: 1, stdout: '' } }] })
+    expect(await playerStream(ask, target, 240, opts)).toBeNull()
+  })
+  test('not YouTube: null at once, nothing asked', async () => {
+    const { ask, asked } = player({})
+    expect(await playerStream(ask, 'https://example.com/v.m3u8', 240, opts)).toBeNull()
+    expect(asked).toEqual([])
+  })
+  test('no longer wanted (the track changed): undefined, and it stops asking', async () => {
+    let live = 2
+    const { ask, asked } = player({})
+    expect(await playerStream(ask, target, 240, { ...opts, isLive: () => live-- > 0 })).toBeUndefined()
+    expect(asked.filter(a => a === RESULT)).toHaveLength(2)
+  })
+  test('waited too long: null', async () => {
+    let t = 0
+    const { ask } = player({})
+    expect(await playerStream(ask, target, 240, { ...opts, now: () => (t += 10_000) })).toBeNull()
   })
 })

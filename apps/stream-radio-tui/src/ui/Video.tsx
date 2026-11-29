@@ -6,7 +6,7 @@ import { mpv } from '@core/player'
 import { MAX_IMAGE_ROWS, placeholderRowOf, VIDEO_IDS } from '../gfx/kitty'
 import type { Graphics } from '../gfx/screen'
 import { fitArt, youtubeId } from '../media/art'
-import { decodeSize, lookUpStream, openStream, runVideo, type Clock, type Decoder, type VideoJob } from '../media/video'
+import { decodeSize, lookUpStream, openStream, pickStream, runVideo, type Clock, type Decoder, type Stream, type VideoJob } from '../media/video'
 import { useHeld, useIsSettling } from './hooks'
 import { trace } from '../trace'
 
@@ -132,6 +132,47 @@ export function usePlayerClock(h: Host, isPaused: boolean, isOn: boolean, key: s
   return clock
 }
 
+// A command to the player, as mpv() sends it.
+export type Ask = (command: readonly unknown[]) => Promise<{ data: unknown } | undefined>
+
+// The player's ytdl hook keeps yt-dlp's answer for the file playing here
+// (mpv 0.38 on), every format of the video in it, the pictures too.
+const YTDL_RESULT = 'user-data/mpv/ytdl/json-subprocess-result'
+const PLAYER_POLL_MS = 250
+const PLAYER_WAIT_MS = 60_000
+
+// The stream to decode, from the player's own yt-dlp lookup, so the video
+// needs none of its own (seconds, and two cores, while the player does the
+// same). Asked until the player has looked this video up: a stream to use,
+// or null (not YouTube, an mpv that doesn't keep the answer, a lookup that
+// failed: yt-dlp looks it up), or undefined once no longer wanted.
+export async function playerStream(ask: Ask, target: string, height: number, o: { isLive(): boolean; wait?(ms: number): Promise<void>; now?(): number }): Promise<Stream | null | undefined> {
+  const { isLive, wait = ms => new Promise(r => setTimeout(r, ms)), now = () => performance.now() } = o
+  const id = youtubeId(target)
+  if (!id) return null
+  const until = now() + PLAYER_WAIT_MS
+  for (;;) {
+    if (!isLive()) return undefined
+    const reply = await ask(['get_property', YTDL_RESULT]).catch(() => undefined)
+    const out = (reply?.data as { stdout?: unknown } | null | undefined)?.stdout
+    if (typeof out === 'string') {
+      let info: { id?: unknown } | null
+      try {
+        info = JSON.parse(out)
+      } catch {
+        return null
+      }
+      // else the last track's, not cleared yet: wait for this one's
+      if (info?.id === id) return pickStream(info, height)
+    } else if (typeof (await ask(['get_property', 'time-pos']).catch(() => undefined))?.data === 'number') {
+      // playing, and no answer to read
+      return null
+    }
+    if (now() > until) return null
+    await wait(PLAYER_POLL_MS)
+  }
+}
+
 type Props = {
   graphics: Graphics
   cols: number
@@ -141,6 +182,8 @@ type Props = {
   clock: Clock
   player?: string
   client?: string
+  // asks the player, for its yt-dlp lookup of the video (see playerStream)
+  ask?: Ask
   // the decode ended without a frame: the art shows instead
   onFail(): void
   // what shows until the first frame comes
@@ -151,7 +194,7 @@ type Props = {
 
 // The video in a cols × rows box, as large as fits in its own shape, in step
 // with the player. Until its first frame, `waiting` (the art).
-export function Video({ graphics, cols, rows, target, aspect, clock, player, client, onFail, waiting, open }: Props) {
+export function Video({ graphics, cols, rows, target, aspect, clock, player, client, ask, onFail, waiting, open }: Props) {
   const box = useHeld({ cols, rows }, !useIsSettling())
   // as many rows as one image can span
   const fit = fitArt({ width: aspect, height: 1 }, box.cols, Math.min(box.rows, MAX_IMAGE_ROWS), graphics.cell)
@@ -160,10 +203,14 @@ export function Video({ graphics, cols, rows, target, aspect, clock, player, cli
   const [hasFrame, setHasFrame] = useState(false)
   const failed = useRef(onFail)
   failed.current = onFail
+  // mounted: a new target is a new Video (keyed by it), so a wait on the
+  // player for this one ends here, not at a resize
+  const isMounted = useRef(true)
+  useEffect(() => () => void (isMounted.current = false), [])
   useEffect(() => {
     const openJob = open ?? ((job: VideoJob) => openStream(job, { player }))
     // the URL's lookup starts now, alongside the player's, not at the first decode
-    if (!open) lookUpStream({ target, start: 0, width, height, fps, client })
+    if (!open) lookUpStream({ target, start: 0, width, height, fps, client }, { first: ask && (() => playerStream(ask, target, height, { isLive: () => isMounted.current })) })
     // a new size: the terminal's placement keeps the old one's cells until
     // this decode's first frame, so the art shows till then rather than a
     // picture cropped or part blank
@@ -181,7 +228,7 @@ export function Video({ graphics, cols, rows, target, aspect, clock, player, cli
       onFail: () => failed.current(),
     })
     return stop
-  }, [graphics, target, width, height, fps, fit.rows, fit.cols, clock, player, client, open])
+  }, [graphics, target, width, height, fps, fit.rows, fit.cols, clock, player, client, ask, open])
   useEffect(() => () => graphics.drop(VIDEO_IDS.first, 0), [graphics])
   if (!hasFrame) return <>{waiting ?? null}</>
   if (fit.cols > cols || fit.rows > rows) return <Box height={Math.min(fit.rows, rows)} />

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { killDecoders, lookUpStream, openDecoder, openStream, runVideo, START_LEAD_S, TICK_AFTER_DUE, videoArgs, type Decoder } from '../src/media/video'
+import { killDecoders, lookUpStream, openDecoder, openStream, pickStream, runVideo, START_LEAD_S, TICK_AFTER_DUE, videoArgs, type Decoder } from '../src/media/video'
 import { fakeSpawn } from './fake-spawn'
 
 const job = { target: '/m/clip.mp4', start: 12.5, width: 4, height: 2, fps: 10 }
@@ -164,6 +164,35 @@ describe('openStream', () => {
     expect(ofCmd(children, 'mpv')[0].args.slice(-2)).toEqual(['--', 'https://cdn.example/v3'])
     d.kill()
   })
+  test("an early lookup that has the player's answer first opens that, with no yt-dlp of its own", async () => {
+    const { spawn, children } = fakeSpawn(() => ({ chunks: [frame(1)] }))
+    const target = 'https://youtu.be/fromplayer1'
+    lookUpStream({ ...job, target }, { spawn, first: async () => ({ url: 'https://cdn.example/p1', headers: {} }) })
+    await settle()
+    const d = openStream({ ...job, target }, { spawn })
+    await settle()
+    expect(ofCmd(children, 'yt-dlp')).toHaveLength(0)
+    expect(ofCmd(children, 'mpv')[0].args.slice(-2)).toEqual(['--', 'https://cdn.example/p1'])
+    d.kill()
+  })
+  test("the player's answer has nothing to use: yt-dlp looks it up", async () => {
+    const { spawn, children } = fakeSpawn(args => (args.includes('-J') ? { chunks: [info('https://cdn.example/v4')], code: 0 } : { chunks: [frame(1)] }))
+    const target = 'https://youtu.be/playernone1'
+    lookUpStream({ ...job, target }, { spawn, first: async () => null })
+    await settle()
+    expect(ofCmd(children, 'yt-dlp')).toHaveLength(1)
+  })
+  test('given up waiting on the player (the track changed), nothing is looked up and the next decode looks it up itself', async () => {
+    const { spawn, children } = fakeSpawn(args => (args.includes('-J') ? { chunks: [info('https://cdn.example/v5')], code: 0 } : { chunks: [frame(1)] }))
+    const target = 'https://youtu.be/gaveup00001'
+    lookUpStream({ ...job, target }, { spawn, first: async () => undefined })
+    await settle()
+    expect(ofCmd(children, 'yt-dlp')).toHaveLength(0)
+    const d = openStream({ ...job, target }, { spawn })
+    await settle()
+    expect(ofCmd(children, 'yt-dlp')).toHaveLength(1)
+    d.kill()
+  })
   test('an early lookup of a file does nothing', () => {
     const { spawn, children } = fakeSpawn(() => ({ chunks: [] }))
     lookUpStream(job, { spawn })
@@ -181,6 +210,39 @@ describe('openStream', () => {
     await settle()
     expect(ofCmd(children, 'mpv')).toHaveLength(0)
     expect(d.read()).toBeNull()
+  })
+})
+
+describe('pickStream', () => {
+  const f = (format_id: string, height: number, vcodec: string, tbr: number, more: Record<string, unknown> = {}) => ({ format_id, height, fps: 30, vcodec, acodec: 'none', tbr, url: `https://cdn.example/${format_id}`, http_headers: { 'User-Agent': format_id }, ...more })
+  const formats = [
+    { format_id: '251', vcodec: 'none', acodec: 'opus', url: 'https://cdn.example/251' },
+    { format_id: 'sb0', vcodec: 'none', acodec: 'none', protocol: 'mhtml', url: 'https://cdn.example/sb0' },
+    f('133', 240, 'avc1.4D4015', 117),
+    f('242', 240, 'vp9', 128),
+    f('395', 240, 'av01.0.00M.08', 95),
+    f('18', 360, 'avc1.42001E', 359, { acodec: 'mp4a.40.2' }),
+    f('396', 360, 'av01.0.01M.08', 192),
+    f('397', 480, 'av01.0.04M.08', 327),
+    f('136', 720, 'avc1.4d401f', 1000),
+  ]
+  test("as yt-dlp's bv*[height<=cap] picks: the tallest within the cap, then AV1 before VP9 before H.264, with the format's headers", () => {
+    expect(pickStream({ formats }, 2)).toEqual({ url: 'https://cdn.example/395', headers: { 'User-Agent': '395' } })
+    expect(pickStream({ formats }, 300)?.url).toBe('https://cdn.example/396')
+    expect(pickStream({ formats }, 480)?.url).toBe('https://cdn.example/397')
+  })
+  test('higher fps first, then the higher bitrate', () => {
+    expect(pickStream({ formats: [f('a', 240, 'vp9', 100), f('b', 240, 'vp9', 200), f('c', 240, 'vp9', 50, { fps: 60 })] }, 240)?.url).toBe('https://cdn.example/c')
+    expect(pickStream({ formats: [f('a', 240, 'vp9', 100), f('b', 240, 'vp9', 200)] }, 240)?.url).toBe('https://cdn.example/b')
+  })
+  test("none within the cap: the smallest there is; headers from the video's own when the format has none", () => {
+    expect(pickStream({ formats: [f('136', 720, 'avc1', 1000), f('137', 1080, 'avc1', 2000, { http_headers: undefined })], http_headers: { A: '1' } }, 2)).toEqual({ url: 'https://cdn.example/136', headers: { 'User-Agent': '136' } })
+    expect(pickStream({ formats: [f('137', 1080, 'avc1', 2000, { http_headers: undefined })], http_headers: { A: '1' } }, 2)?.headers).toEqual({ A: '1' })
+  })
+  test('no picture to use: null', () => {
+    expect(pickStream({ formats: formats.slice(0, 2) }, 240)).toBeNull()
+    expect(pickStream({}, 240)).toBeNull()
+    expect(pickStream(null, 240)).toBeNull()
   })
 })
 

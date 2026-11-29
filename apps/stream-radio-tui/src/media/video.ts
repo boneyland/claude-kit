@@ -22,8 +22,9 @@ export type Stream = { url: string; headers: Record<string, string> }
 
 // The YouTube format to decode: video alone (the player has the sound), no
 // bigger than needed, else whatever there is.
+const capOf = (height: number) => (height <= 240 ? 240 : height <= 360 ? 360 : 480)
 const ytdlFormat = (height: number) => {
-  const cap = height <= 240 ? 240 : height <= 360 ? 360 : 480
+  const cap = capOf(height)
   return `bv*[height<=${cap}]/b[height<=${cap}]/wv*/w`
 }
 
@@ -225,16 +226,50 @@ function lookUp(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
 // again. A file opens as openDecoder does.
 const streamKey = (job: VideoJob) => `${job.target}\n${ytdlFormat(job.height)}\n${job.client ?? ''}`
 
-// The URL's stream: the lookup kept for it, or a new one.
-function streamOf(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
+// The URL's stream: the lookup kept for it, or a new one. `first`, tried
+// before yt-dlp: a stream (used), null (yt-dlp looks it up), or undefined
+// (given up: nothing is looked up, and the next decode starts afresh).
+function streamOf(job: VideoJob, spawn: Spawn, first?: () => Promise<Stream | null | undefined>): Promise<Stream | null> {
   const key = streamKey(job)
   let found = streams.get(key)
   if (!found) {
-    found = lookUp(job, spawn)
+    const mine: Promise<Stream | null> = !first
+      ? lookUp(job, spawn)
+      : first()
+          .catch(() => null)
+          .then(stream => {
+            if (stream) return stream
+            if (stream === null) return lookUp(job, spawn)
+            if (streams.get(key) === mine) streams.delete(key)
+            return null
+          })
+    found = mine
     streams.set(key, found)
     while (streams.size > STREAMS_KEPT) streams.delete(streams.keys().next().value as string)
   }
   return found
+}
+
+// yt-dlp's -J answer's format to decode, as ytdlFormat would have it chosen:
+// the tallest picture within the cap, then the higher frame rate, then AV1,
+// VP9, HEVC, H.264 in yt-dlp's order, then the higher bitrate; none within the
+// cap, the smallest. With the format's headers, else the video's. null: no
+// picture in it.
+const CODECS = ['avc1', 'h264', 'hev1', 'hvc1', 'h265', 'vp9', 'vp09', 'av01']
+const codecRank = (vcodec: string) => CODECS.findIndex(c => vcodec.toLowerCase().startsWith(c))
+type Format = { vcodec?: unknown; height?: unknown; fps?: unknown; tbr?: unknown; url?: unknown; protocol?: unknown; http_headers?: unknown }
+export function pickStream(info: unknown, height: number): Stream | null {
+  const all = (info as { formats?: unknown } | null)?.formats
+  if (!Array.isArray(all)) return null
+  const num = (v: unknown) => (typeof v === 'number' ? v : 0)
+  const pictures = (all as Format[]).filter(f => typeof f?.url === 'string' && typeof f.vcodec === 'string' && f.vcodec !== 'none' && num(f.height) > 0 && f.protocol !== 'mhtml')
+  if (pictures.length === 0) return null
+  const cap = capOf(height)
+  const within = pictures.filter(f => num(f.height) <= cap)
+  const better = (a: Format, b: Format) => num(b.height) - num(a.height) || num(b.fps) - num(a.fps) || codecRank(String(b.vcodec)) - codecRank(String(a.vcodec)) || num(b.tbr) - num(a.tbr)
+  const best = within.length > 0 ? within.sort(better)[0] : pictures.sort((a, b) => num(a.height) - num(b.height) || num(a.tbr) - num(b.tbr))[0]
+  const headers = best.http_headers ?? (info as { http_headers?: unknown }).http_headers ?? {}
+  return { url: best.url as string, headers: headers as Record<string, string> }
 }
 
 // Starts a URL's lookup now, for the decodes to come. The first decode opens
@@ -242,8 +277,9 @@ function streamOf(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
 // lookup (seconds: yt-dlp solving YouTube's challenge) then held the picture
 // that long behind the sound. Started as the track starts, it runs alongside
 // the player's own. A file: nothing to look up.
-export function lookUpStream(job: VideoJob, opts: { spawn?: Spawn } = {}): void {
-  if (isUrl(job.target)) void streamOf(job, opts.spawn ?? nodeSpawn)
+// `first`: where to find it before yt-dlp (the player's own lookup; see streamOf).
+export function lookUpStream(job: VideoJob, opts: { spawn?: Spawn; first?: () => Promise<Stream | null | undefined> } = {}): void {
+  if (isUrl(job.target)) void streamOf(job, opts.spawn ?? nodeSpawn, opts.first)
 }
 
 export function openStream(job: VideoJob, opts: { player?: string; spawn?: Spawn } = {}): Decoder {
