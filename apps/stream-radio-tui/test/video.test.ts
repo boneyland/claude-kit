@@ -15,7 +15,7 @@ describe('videoArgs', () => {
     expect(args).toContain('--start=12.500')
     expect(args).toContain('--hr-seek=yes')
     expect(args).toContain('--ytdl=no')
-    expect(args.find(a => a.startsWith('--vf=lavfi=[fps=10,scale='))).toMatch(/,pad=4:2:-1:-1,format=rgb24\]$/)
+    expect(args.find(a => a.startsWith('--vf=lavfi=[fps=10,scale='))).toMatch(/:flags=area,setsar=1,.*,pad=4:2:-1:-1,format=rgb24\]$/)
     expect(args.slice(-2)).toEqual(['--', '/m/clip.mp4'])
   })
   test('a URL goes through ytdl for a small video-only format, with the client asked for', () => {
@@ -23,6 +23,9 @@ describe('videoArgs', () => {
     expect(args).toContain('--ytdl=yes')
     expect(args).toContain('--ytdl-format=bv*[height<=360]/b[height<=360]/wv*/w')
     expect(args).toContain('--ytdl-raw-options-append=extractor-args=youtube:player_client=android')
+  })
+  test('a URL for a box taller than 360 pixels asks for up to 480p', () => {
+    expect(videoArgs({ ...job, target: 'https://youtu.be/abcdefghijk', height: 480 })).toContain('--ytdl-format=bv*[height<=480]/b[height<=480]/wv*/w')
   })
   test('a start before 0 starts at 0', () => {
     expect(videoArgs({ ...job, start: -3 })).toContain('--start=0.000')

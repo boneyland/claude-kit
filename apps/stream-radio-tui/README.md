@@ -167,11 +167,11 @@ Waveforms and art are decoded by mpv and kept in `${XDG_CACHE_HOME:-~/.cache}/st
 
 A video plays its picture in the art's place, in step with the sound: a local video file, or a YouTube video. Songs, radio and a file's cover art are unchanged. `v` switches it off and on, and the `video` setting below sets how it starts.
 
-The picture is decoded by an mpv of the TUI's own, beside the player, and only as far as the player has got: paused, it holds; after a seek it starts again from there. A YouTube video is fetched a second time for it, video alone and at most 360p, so it takes a few seconds to appear (the thumbnail shows meanwhile).
+The picture is decoded by an mpv of the TUI's own, beside the player, and only as far as the player has got: paused, it holds; after a seek it starts again from there. A YouTube video is fetched a second time for it, video alone and at most 480p, so it takes a few seconds to appear (the thumbnail shows meanwhile).
 
 How large and smooth it is depends on how the frames reach the terminal, which the TUI asks when it starts:
 
-- **Through shared memory** (a terminal on the same machine that reads it: kitty does; Ghostty, and Rio from 0.5.29, say they do): up to 640×360 at 30 frames a second. The terminal reads each frame from `/dev/shm`, so the terminal connection carries a few bytes a frame. At most four frames' worth is kept there at a time.
+- **Through shared memory** (a terminal on the same machine that reads it: kitty does; Ghostty, and Rio from 0.5.29, say they do): up to 854×480 at 30 frames a second, and no larger than the art panel in pixels. The terminal reads each frame from `/dev/shm`, so the terminal connection carries a few bytes a frame. At most four frames' worth is kept there at a time.
 - **On the terminal connection** (over ssh, or a terminal without shared memory): up to 320×180 at 12 frames a second, compressed.
 
 A video mpv can't decode shows its art instead.

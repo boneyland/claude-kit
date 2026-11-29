@@ -18,7 +18,7 @@ export type VideoJob = { target: string; start: number; width: number; height: n
 // The YouTube format to decode: video alone (the player has the sound), no
 // bigger than needed, else whatever there is.
 const ytdlFormat = (height: number) => {
-  const cap = height <= 240 ? 240 : 360
+  const cap = height <= 240 ? 240 : height <= 360 ? 360 : 480
   return `bv*[height<=${cap}]/b[height<=${cap}]/wv*/w`
 }
 
@@ -31,6 +31,13 @@ const FILL_WITHIN = 0.12
 
 // The picture scaled to fill or fit width × height by its display shape
 // (dar: square pixels or not), cropped to the box, padded to it.
+//
+// Scaled with swscale's area filter: as sharp as its default (bicubic) at
+// these sizes, and the scale is most of this mpv's work besides decoding.
+// Against bicubic, measured on a 720p and a 1080p clip: 15-19% less CPU at
+// 648×360 and 26-28% less at 854×480. bilinear costs about the same as area
+// and blurs text; fast_bilinear is cheaper still but jagged shrinking 3×.
+const SCALER = 'area'
 export function frameFilter(width: number, height: number, fps: number): string {
   const box = (width / height).toFixed(6)
   // by height: filling a box narrower than the picture, or fitting one wider
@@ -38,7 +45,7 @@ export function frameFilter(width: number, height: number, fps: number): string 
   const even = (e: string) => `trunc(${e}/2)*2`
   return [
     `fps=${fps}`,
-    `scale=w='${even(`if(${byHeight}\,${height}*dar\,${width})`)}':h='${even(`if(${byHeight}\,${height}\,${width}/dar)`)}'`,
+    `scale=w='${even(`if(${byHeight}\,${height}*dar\,${width})`)}':h='${even(`if(${byHeight}\,${height}\,${width}/dar)`)}':flags=${SCALER}`,
     'setsar=1',
     `crop='min(iw\,${width})':'min(ih\,${height})'`,
     `pad=${width}:${height}:-1:-1`,
