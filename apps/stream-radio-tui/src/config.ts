@@ -11,9 +11,12 @@ export type MouseSetting = 'on' | 'off'
 // The controls' icons: Nerd Font ones, plain shapes, or picked by the terminal.
 export type IconsSetting = 'auto' | 'nerd' | 'plain'
 
-export type TuiConfig = PlayerConfig & { defaultUrl: string; graphics: GraphicsSetting; mouse: MouseSetting; icons: IconsSetting }
+// A video's picture in the art panel, in place of its art (v switches it).
+export type VideoSetting = 'on' | 'off'
 
-export const DEFAULT_CONFIG: TuiConfig = { volume: 60, player: 'mpv', androidClient: false, defaultUrl: '', graphics: 'auto', mouse: 'on', icons: 'auto' }
+export type TuiConfig = PlayerConfig & { defaultUrl: string; graphics: GraphicsSetting; mouse: MouseSetting; icons: IconsSetting; video: VideoSetting }
+
+export const DEFAULT_CONFIG: TuiConfig = { volume: 60, player: 'mpv', androidClient: false, defaultUrl: '', graphics: 'auto', mouse: 'on', icons: 'auto', video: 'on' }
 
 // ${XDG_CONFIG_HOME or HOME/.config}/stream-radio/config.json. A missing or
 // unreadable file, or a field of the wrong type, gives that field's default.
@@ -36,5 +39,6 @@ export async function loadConfig(env: Record<string, string | undefined>): Promi
     graphics: o.graphics === 'on' || o.graphics === 'off' ? o.graphics : d.graphics,
     mouse: o.mouse === 'off' ? 'off' : d.mouse,
     icons: o.icons === 'nerd' || o.icons === 'plain' ? o.icons : d.icons,
+    video: o.video === 'off' ? 'off' : d.video,
   }
 }

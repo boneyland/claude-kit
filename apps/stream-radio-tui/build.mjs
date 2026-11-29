@@ -42,6 +42,15 @@ const inkWidth = {
   },
 }
 
+// See string-width-cache.mjs: every import of string-width but its own.
+const STRING_WIDTH_CACHE = path.resolve('string-width-cache.mjs')
+const stringWidthCache = {
+  name: 'string-width-cache',
+  setup(b) {
+    b.onResolve({ filter: /^string-width$/ }, args => (path.resolve(args.importer) === STRING_WIDTH_CACHE ? undefined : { path: STRING_WIDTH_CACHE }))
+  },
+}
+
 // A package that ships no licence file but names MIT (yoga-layout,
 // @alcalzone/ansi-tokenize): the MIT licence, its author from package.json.
 // Any other gap stops the build, to be looked at.
@@ -91,7 +100,7 @@ const result = await build({
   banner: {
     js: "#!/usr/bin/env node\nimport { createRequire } from 'module'; const require = createRequire(import.meta.url);",
   },
-  plugins: [noDevtools, inkWidth],
+  plugins: [noDevtools, inkWidth, stringWidthCache],
   define: {
     'process.env.NODE_ENV': '"production"',
     __VERSION__: JSON.stringify(version()),

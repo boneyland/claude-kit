@@ -39,6 +39,13 @@ see the art, the waveform or the video.
    - `--out DIR`: where `shot-<S>s.png` and `shot-<S>s.txt` go. Use the
      scratchpad. The default is a new temp folder, and the script prints it.
 
+   - `--for S`: run S seconds, then quit the TUI with q. No screenshot is
+     taken unless `--shot` is also given.
+   - `--trace`, `--profile` (needs `--for`), `--cpu`: record the TUI's timing
+     trace, a CPU profile, and CPU use. To read them, see the
+     `tui-kitty-test` skill.
+   - `--env KEY=VALUE`: add to the TUI's environment.
+
    It prints JSON: the files it wrote, the lowest free memory it saw, and why it
    stopped early, if it did. Its exit status is 1 if any shot is missing.
 

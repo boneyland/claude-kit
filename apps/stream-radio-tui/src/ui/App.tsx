@@ -10,6 +10,7 @@ import { keyAction, NO_KEY, type Action, type Keys, type LibraryOn, type Mode } 
 import type { Session } from '../session'
 import { Help, helpTop } from './Help'
 import { Hints } from './Hints'
+import { usePlayerClock, useVideoTrack } from './Video'
 import { tilde, trackOf, useArt, useDuration, useHome, usePeaks, usePlayer, useRefState, useSettling, useSize, useTags, useRawKeys, Settling, type View } from './hooks'
 import type { Media } from '../media'
 import type { MouseSource } from '../mouse/sgr'
@@ -78,6 +79,17 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
   // the pictures wait for a resize to settle; the text does not
   const isSettling = useSettling(`${columns}x${lines}`)
   const art = useArt(media, track, !!graphics && isWide)
+  // v switches the video; a video that wouldn't decode shows its art
+  const [videoOnRef, setVideoOn] = useRefState(session.config.video === 'on')
+  const isVideoOn = videoOnRef.current
+  const trackKey = track.file ?? track.url ?? ''
+  const [failedVideo, setFailedVideo] = useState('')
+  const videoTrack = useVideoTrack(h, track, view.playing, view.elapsed, !!graphics && isWide && isVideoOn)
+  const isVideoShown = videoTrack.has && failedVideo !== trackKey
+  const clock = usePlayerClock(h, view.isPaused, isVideoShown, trackKey)
+  const video = videoTrack.has && isVideoShown
+    ? { target: trackKey, aspect: videoTrack.aspect, clock, player: session.config.player, client: session.config.androidClient ? 'android' : undefined, onFail: () => setFailedVideo(trackKey) }
+    : undefined
   // Read by the key handler through .current: see useRefState.
   const [modeRef, setMode] = useRefState<Mode>('list')
   // Queue when there is something in it, else Files
@@ -576,6 +588,12 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
           await stopPlaying(h, session.config)
           return 'Stopped.'
         })
+      case 'video':
+        if (!graphics) return setNotice('Video needs a terminal with kitty graphics.')
+        setVideoOn(!videoOnRef.current)
+        if (!videoOnRef.current) return setNotice('Video off.')
+        setFailedVideo('')
+        return setNotice(isWide ? 'Video on.' : 'Video on; it shows in a wider window.')
       case 'help':
         setHelpTop(0)
         return setMode('help')
@@ -911,7 +929,7 @@ function Player({ session, view, media, graphics, tagReader }: { session: Sessio
           <Box flexDirection="row" height={listHeight + 2}>
             {list}
             <Box borderStyle="single" borderTop={false} borderBottom={false} borderRight={false} paddingLeft={1} width={sideWidth}>
-              <NowPlaying view={view} duration={duration} width={sideWidth - 2} isFavourite={favs.has(playingPath)} onAction={handle} onVolume={onVolume} onSeek={onSeek} full={{ height: listHeight + 2, tags, peaks, pixels: graphics ? { graphics, art } : undefined }} />
+              <NowPlaying view={view} duration={duration} width={sideWidth - 2} isFavourite={favs.has(playingPath)} onAction={handle} onVolume={onVolume} onSeek={onSeek} full={{ height: listHeight + 2, tags, peaks, pixels: graphics ? { graphics, art, video } : undefined }} />
             </Box>
           </Box>
         ) : (

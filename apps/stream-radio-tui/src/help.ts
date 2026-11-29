@@ -26,6 +26,7 @@ export const KEY_HELP: [string, string][] = [
   ['G', "Files: the folder of the song playing, the cursor on it"],
   ['l', 'resume the queue from where it got to'],
   ['x', 'stop (the queue stays)'],
+  ['v', "video on or off: a video's picture in place of its art (kitty graphics, wide layout)"],
   ['?', 'this list'],
   ['q, Ctrl-C twice', 'quit; the music keeps playing'],
 ]
@@ -120,7 +121,9 @@ Config: $XDG_CONFIG_HOME/stream-radio/config.json
         mouse ("on" or "off": clicks and the wheel; Shift-drag selects text),
         icons ("auto", "nerd" or "plain": the controls' icons; auto picks
         Nerd Font ones in kitty, Ghostty and WezTerm, and in Termux when
-        ~/.termux/font.ttf is a Nerd Font)
+        ~/.termux/font.ttf is a Nerd Font),
+        video ("on" or "off": a video's picture in place of its art; v
+        switches it while running)
 
   --help       this text
   --version    the version`

@@ -15,6 +15,11 @@
 // the art beside it. A character string-width calls zero columns now joins the
 // cell before it, or the start of a double-width character before it.
 //
+// Both ask string-width about each character placed, which is slow for one
+// character (it segments and matches emoji): a full-screen redraw spent
+// 30-50 ms on it, long enough to skip a video frame. The answers are kept by
+// character (cellWidth), and a screen has few distinct characters.
+//
 // A text measured again: Ink has Yoga measure a text again when a string in it
 // changes, or is added at its end or removed, but not when one is inserted
 // before a part already there: insertBeforeNode returns before marking the
@@ -28,13 +33,28 @@
 
 const FIXES = [
   {
+    old: "import stringWidth from 'string-width';",
+    new:
+      "import stringWidth from 'string-width';\n" +
+      'const cellWidths = new Map();\n' +
+      'const cellWidth = value => {\n' +
+      '    let width = cellWidths.get(value);\n' +
+      '    if (width === undefined) {\n' +
+      '        if (cellWidths.size >= 4096) cellWidths.clear();\n' +
+      '        width = stringWidth(value);\n' +
+      '        cellWidths.set(value, width);\n' +
+      '    }\n' +
+      '    return width;\n' +
+      '};',
+  },
+  {
     old: 'const isWideCharacter = character.fullWidth || character.value.length > 1;',
-    new: 'const isWideCharacter = character.fullWidth || (character.value.length > 1 && stringWidth(character.value) > 1);',
+    new: 'const isWideCharacter = character.fullWidth || (character.value.length > 1 && cellWidth(character.value) > 1);',
   },
   {
     old: 'currentLine[offsetX] = character;',
     new:
-      'if (offsetX > x && stringWidth(character.value) === 0) {' +
+      'if (offsetX > x && cellWidth(character.value) === 0) {' +
       ' const before = currentLine[offsetX - 1]?.value === \'\' && offsetX - 2 >= x ? currentLine[offsetX - 2] : currentLine[offsetX - 1];' +
       ' if (before) { before.value += character.value; continue; }' +
       ' }' +

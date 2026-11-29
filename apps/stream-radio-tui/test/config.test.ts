@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { loadConfig } from '../src/config'
 
-const DEFAULTS = { volume: 60, player: 'mpv', androidClient: false, defaultUrl: '', graphics: 'auto', mouse: 'on', icons: 'auto' }
+const DEFAULTS = { volume: 60, player: 'mpv', androidClient: false, defaultUrl: '', graphics: 'auto', mouse: 'on', icons: 'auto', video: 'on' }
 let dir: string
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sr-cfg-'))
@@ -56,6 +56,12 @@ describe('loadConfig', () => {
   test('a wrong-typed field falls back, the others stay', async () => {
     write('{"volume":"loud","player":"mpv2","androidClient":true,"defaultUrl":5}')
     expect(await loadConfig(env())).toEqual({ ...DEFAULTS, player: 'mpv2', androidClient: true })
+  })
+  test('video is on unless set off', async () => {
+    write('{"video":"off"}')
+    expect((await loadConfig(env())).video).toBe('off')
+    write('{"video":false}')
+    expect((await loadConfig(env())).video).toBe('on')
   })
   test('reads defaultUrl', async () => {
     write('{"defaultUrl":"https://example.com/live"}')

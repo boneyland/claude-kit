@@ -7,7 +7,9 @@ import { usage } from './help'
 import { iconsFor, IconsContext } from './ui/icons'
 import { termuxFontHasIcons } from './fonts'
 import { nodeMedia } from './media'
-import { kittyGraphics, leaveScreen, type Graphics } from './gfx/screen'
+import { kittyGraphics, leaveScreen, syncedStdout, VIDEO_SHM, type Graphics } from './gfx/screen'
+import { probeObject, shmRing } from './gfx/shm'
+import { killDecoders } from './media/video'
 import { mouseInput } from './mouse/input'
 import { MOUSE_OFF, MOUSE_ON } from './mouse/sgr'
 
@@ -17,12 +19,20 @@ const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev'
 
 
 
-// Whether to draw pictures, and the cell size to draw them at. The terminal is
+// Whether to draw pictures, the cell size to draw them at, and whether the
+// terminal reads shared memory (video frames go that way). The terminal is
 // asked only when the setting leaves it open, and before Ink takes stdin.
-async function pictures(setting: 'auto' | 'on' | 'off'): Promise<{ isOn: boolean; cell: Cell }> {
-  const probe = setting === 'auto' || setting === 'on' ? await probeTerminal(process.stdin, process.stdout) : { kitty: false }
-  return { isOn: graphicsOn(process.env, setting, probe), cell: probe.cell ?? FALLBACK_CELL }
+async function pictures(setting: 'auto' | 'on' | 'off'): Promise<{ isOn: boolean; cell: Cell; shm: boolean }> {
+  if (setting === 'off') return { isOn: false, cell: FALLBACK_CELL, shm: false }
+  const object = probeObject()
+  const probe = await probeTerminal(process.stdin, process.stdout, undefined, object?.name)
+  object?.remove()
+  return { isOn: graphicsOn(process.env, setting, probe), cell: probe.cell ?? FALLBACK_CELL, shm: probe.shm === true }
 }
+
+// Shared memory alive at once: four of the largest frames, so a frame the
+// terminal is slow to read is still there, and RAM holds no more than that.
+const SHM_KEEP = 4 * VIDEO_SHM.maxWidth * VIDEO_SHM.maxHeight * 3
 
 const ENTER_ALT = '\x1b[?1049h'
 // The pictures on screen, for the last-resort exit below main.
@@ -41,12 +51,13 @@ async function main(argv: string[]) {
   const display = await pictures(session.config.graphics)
   const icons = iconsFor(process.env, session.config.icons, session.config.icons === 'auto' && (await termuxFontHasIcons(process.env)))
   const write = (s: string) => void process.stdout.write(s)
-  const graphics = display.isOn ? kittyGraphics(write, display.cell) : undefined
+  const graphics = display.isOn ? kittyGraphics(write, display.cell, display.shm ? shmRing(SHM_KEEP) : undefined) : undefined
   shown = graphics
 
   // Every way out deletes the pictures, then leaves the alternate screen.
   let isOnAlt = true
   const leave = () => {
+    killDecoders()
     if (isOnAlt) leaveScreen(graphics, write)
     isOnAlt = false
   }
@@ -58,7 +69,7 @@ async function main(argv: string[]) {
     <IconsContext.Provider value={icons}>
       <App session={session} subscribe={subscribe} media={nodeMedia(process.env, session.config.player)} graphics={graphics} mouse={input?.subscribe} />
     </IconsContext.Provider>,
-    { exitOnCtrlC: false, stdin: input?.stdin ?? process.stdin },
+    { exitOnCtrlC: false, stdin: input?.stdin ?? process.stdin, stdout: syncedStdout(process.stdout) },
   )
   // Lets go of the player (it plays on), puts the terminal back, and goes.
   const bail = (code: number, error?: unknown) => {
@@ -84,6 +95,7 @@ async function main(argv: string[]) {
 }
 
 main(process.argv.slice(2)).catch(error => {
+  killDecoders()
   leaveScreen(shown, s => void process.stdout.write(s))
   console.error(error)
   process.exit(1)
