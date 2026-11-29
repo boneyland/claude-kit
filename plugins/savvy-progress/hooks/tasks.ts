@@ -125,7 +125,8 @@ const applyPlanCall = (m: TaskMirror, input: Call): TaskMirror => {
     typeof n === 'number' && Number.isInteger(n) ? items[n - 1] : undefined
   if (input.advance === true) {
     const current = items.findIndex(t => t.status === 'in_progress')
-    if (current >= 0) items[current].status = 'completed'
+    const done = items[current]
+    if (done) done.status = 'completed'
     const nextUp = items.find((t, i) => i > current && t.status === 'pending') ?? items.find(t => t.status === 'pending')
     if (nextUp) nextUp.status = 'in_progress'
   }
