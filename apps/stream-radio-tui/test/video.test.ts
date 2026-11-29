@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { killDecoders, openDecoder, openStream, runVideo, START_LEAD_S, TICK_AFTER_DUE, videoArgs, type Decoder } from '../src/media/video'
+import { killDecoders, lookUpStream, openDecoder, openStream, runVideo, START_LEAD_S, TICK_AFTER_DUE, videoArgs, type Decoder } from '../src/media/video'
 import { fakeSpawn } from './fake-spawn'
 
 const job = { target: '/m/clip.mp4', start: 12.5, width: 4, height: 2, fps: 10 }
@@ -151,6 +151,23 @@ describe('openStream', () => {
     expect(decodes[0].args).toContain('--ytdl=yes')
     expect(d.read()?.[0]).toBe(3)
     d.kill()
+  })
+  test('a lookup started early, before the first decode, is the one that decode uses', async () => {
+    const { spawn, children } = fakeSpawn(args => (args.includes('-J') ? { chunks: [info('https://cdn.example/v3')], code: 0 } : { chunks: [frame(1)] }))
+    const target = 'https://youtu.be/early000001'
+    lookUpStream({ ...job, target }, { spawn })
+    expect(ofCmd(children, 'yt-dlp')).toHaveLength(1)
+    await settle()
+    const d = openStream({ ...job, target, start: 3 }, { spawn })
+    await settle()
+    expect(ofCmd(children, 'yt-dlp')).toHaveLength(1)
+    expect(ofCmd(children, 'mpv')[0].args.slice(-2)).toEqual(['--', 'https://cdn.example/v3'])
+    d.kill()
+  })
+  test('an early lookup of a file does nothing', () => {
+    const { spawn, children } = fakeSpawn(() => ({ chunks: [] }))
+    lookUpStream(job, { spawn })
+    expect(children).toHaveLength(0)
   })
   test('a file opens at once, with no lookup', () => {
     const { spawn, children } = fakeSpawn(() => ({ chunks: [] }))

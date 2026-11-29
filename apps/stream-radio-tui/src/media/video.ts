@@ -223,17 +223,34 @@ function lookUp(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
 // decode of the stream end without a frame (its URL expired, hours on), the
 // decode goes through mpv's ytdl as before, and the next one looks it up
 // again. A file opens as openDecoder does.
-export function openStream(job: VideoJob, opts: { player?: string; spawn?: Spawn } = {}): Decoder {
-  if (!isUrl(job.target)) return openDecoder(job, opts)
-  const { spawn = nodeSpawn } = opts
-  const key = `${job.target}\n${ytdlFormat(job.height)}\n${job.client ?? ''}`
+const streamKey = (job: VideoJob) => `${job.target}\n${ytdlFormat(job.height)}\n${job.client ?? ''}`
+
+// The URL's stream: the lookup kept for it, or a new one.
+function streamOf(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
+  const key = streamKey(job)
   let found = streams.get(key)
   if (!found) {
     found = lookUp(job, spawn)
     streams.set(key, found)
     while (streams.size > STREAMS_KEPT) streams.delete(streams.keys().next().value as string)
   }
-  const lookup = found
+  return found
+}
+
+// Starts a URL's lookup now, for the decodes to come. The first decode opens
+// only once the player says where it is, which is once the sound plays; its
+// lookup (seconds: yt-dlp solving YouTube's challenge) then held the picture
+// that long behind the sound. Started as the track starts, it runs alongside
+// the player's own. A file: nothing to look up.
+export function lookUpStream(job: VideoJob, opts: { spawn?: Spawn } = {}): void {
+  if (isUrl(job.target)) void streamOf(job, opts.spawn ?? nodeSpawn)
+}
+
+export function openStream(job: VideoJob, opts: { player?: string; spawn?: Spawn } = {}): Decoder {
+  if (!isUrl(job.target)) return openDecoder(job, opts)
+  const { spawn = nodeSpawn } = opts
+  const key = streamKey(job)
+  const lookup = streamOf(job, spawn)
   let inner: Decoder | undefined
   let isDirect = false
   let isKilled = false

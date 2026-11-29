@@ -6,7 +6,7 @@ import { mpv } from '@core/player'
 import { MAX_IMAGE_ROWS, placeholderRowOf, VIDEO_IDS } from '../gfx/kitty'
 import type { Graphics } from '../gfx/screen'
 import { fitArt, youtubeId } from '../media/art'
-import { decodeSize, openStream, runVideo, type Clock, type Decoder, type VideoJob } from '../media/video'
+import { decodeSize, lookUpStream, openStream, runVideo, type Clock, type Decoder, type VideoJob } from '../media/video'
 import { useHeld, useIsSettling } from './hooks'
 import { trace } from '../trace'
 
@@ -162,6 +162,8 @@ export function Video({ graphics, cols, rows, target, aspect, clock, player, cli
   failed.current = onFail
   useEffect(() => {
     const openJob = open ?? ((job: VideoJob) => openStream(job, { player }))
+    // the URL's lookup starts now, alongside the player's, not at the first decode
+    if (!open) lookUpStream({ target, start: 0, width, height, fps, client })
     // a new size: the terminal's placement keeps the old one's cells until
     // this decode's first frame, so the art shows till then rather than a
     // picture cropped or part blank
