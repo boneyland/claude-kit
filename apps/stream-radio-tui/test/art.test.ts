@@ -11,6 +11,7 @@ describe('youtubeId', () => {
     ['https://youtu.be/tRsQsTMvPNg?t=3', 'tRsQsTMvPNg'],
     ['https://www.youtube.com/shorts/tRsQsTMvPNg', 'tRsQsTMvPNg'],
     ['https://www.youtube.com/live/tRsQsTMvPNg', 'tRsQsTMvPNg'],
+    ['https://www.youtube.com/embed/tRsQsTMvPNg?start=4', 'tRsQsTMvPNg'],
     ['https://radio.example/stream.mp3', ''],
   ])('%s', (url, id) => expect(youtubeId(url)).toBe(id))
 })

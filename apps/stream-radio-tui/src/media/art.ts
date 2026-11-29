@@ -19,7 +19,7 @@ const inflate = promisify(inflateCb)
 
 // A YouTube video's id, or ''.
 export function youtubeId(url: string): string {
-  const m = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/.exec(url)
+  const m = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([\w-]{11})/.exec(url)
   return m ? m[1] : ''
 }
 
