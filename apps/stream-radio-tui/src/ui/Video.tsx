@@ -3,7 +3,7 @@ import { Box } from 'ink'
 import { RawText } from './Text'
 import type { Host } from '@core/host'
 import { mpv } from '@core/player'
-import { placeholderRow, VIDEO_IDS } from '../gfx/kitty'
+import { MAX_IMAGE_ROWS, placeholderRowOf, VIDEO_IDS } from '../gfx/kitty'
 import type { Graphics } from '../gfx/screen'
 import { fitArt, youtubeId } from '../media/art'
 import { decodeSize, openDecoder, runVideo, type Clock, type Decoder, type VideoJob } from '../media/video'
@@ -128,7 +128,8 @@ type Props = {
 // with the player. Until its first frame, `waiting` (the art).
 export function Video({ graphics, cols, rows, target, aspect, clock, player, client, onFail, waiting, open }: Props) {
   const box = useHeld({ cols, rows }, !useIsSettling())
-  const fit = fitArt({ width: aspect, height: 1 }, box.cols, box.rows, graphics.cell)
+  // as many rows as one image can span
+  const fit = fitArt({ width: aspect, height: 1 }, box.cols, Math.min(box.rows, MAX_IMAGE_ROWS), graphics.cell)
   const { width, height } = decodeSize(fit.cols, fit.rows, graphics.cell, graphics.video)
   const { fps } = graphics.video
   const [hasFrame, setHasFrame] = useState(false)
@@ -142,7 +143,7 @@ export function Video({ graphics, cols, rows, target, aspect, clock, player, cli
       clock,
       fps,
       show: rgb => {
-        graphics.frame(VIDEO_IDS.first, { width, height, rows: fit.rows, rgb }, fit.cols)
+        graphics.frame(VIDEO_IDS.first, { width, height, rgb }, fit.cols, fit.rows)
         if (isFirst) setHasFrame(true)
         isFirst = false
       },
@@ -156,7 +157,7 @@ export function Video({ graphics, cols, rows, target, aspect, clock, player, cli
   return (
     <Box flexDirection="column" width={cols} alignItems="center">
       {[...Array(fit.rows).keys()].map(i => (
-        <RawText key={i}>{placeholderRow(VIDEO_IDS.first + i, fit.cols)}</RawText>
+        <RawText key={i}>{placeholderRowOf(VIDEO_IDS.first, i, fit.cols)}</RawText>
       ))}
     </Box>
   )

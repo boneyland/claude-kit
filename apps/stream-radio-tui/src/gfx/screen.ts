@@ -12,18 +12,8 @@ export type VideoLimits = { via: 'shm' | 'pty'; maxWidth: number; maxHeight: num
 export const VIDEO_SHM: VideoLimits = { via: 'shm', maxWidth: 640, maxHeight: 360, fps: 30 }
 export const VIDEO_PTY: VideoLimits = { via: 'pty', maxWidth: 320, maxHeight: 180, fps: 12 }
 
-// One video frame, RGB, to show as `rows` strips (one per row of cells).
-export type Frame = { width: number; height: number; rows: number; rgb: Uint8Array }
-
-// The frame's strips, top to bottom: a view into its pixels each.
-export function frameStrips(f: Frame): { height: number; rgb: Uint8Array }[] {
-  const line = f.width * 3
-  return [...Array(f.rows).keys()].map(i => {
-    const from = Math.floor((i * f.height) / f.rows)
-    const to = Math.floor(((i + 1) * f.height) / f.rows)
-    return { height: to - from, rgb: f.rgb.subarray(from * line, to * line) }
-  })
-}
+// One video frame, RGB: one image, placed over a cols × rows box of cells.
+export type Frame = { width: number; height: number; rgb: Uint8Array }
 
 // The pictures on screen: each part (the art, the waveform) owns a run of
 // image ids from `firstId`, one image per row of cells.
@@ -35,16 +25,15 @@ export type Graphics = {
   dropAll(): void
   // How big and how often video frames go.
   video: VideoLimits
-  // A video frame on image ids from `firstId`, each strip `cols` wide. Through
-  // the pty, a frame that comes while the last is still compressing is passed
-  // over: frames never queue.
-  frame(firstId: number, frame: Frame, cols: number): void
+  // A video frame as image `id`, placed over cols × rows cells (see
+  // placeholderRowOf). Through the pty, a frame that comes while the last is
+  // still compressing is passed over: frames never queue.
+  frame(id: number, frame: Frame, cols: number, rows: number): void
 }
 
-// A frame is a strip image per row: without this, a terminal can repaint
-// part-way through one and show rows of two frames at once. Synchronized
-// output (mode 2026) holds the repaint until the frame is whole; a terminal
-// without it ignores the mode.
+// Synchronized output (mode 2026): the terminal holds its repaint until the
+// write is whole, so it never shows half of one. A terminal without it
+// ignores the mode.
 export const whole = (s: string) => `\x1b[?2026h${s}\x1b[?2026l`
 
 // `stdout` with each write wrapped in synchronized output, for Ink. Ink
@@ -94,29 +83,29 @@ export function kittyGraphics(write: (s: string) => void, cell: Cell, shm?: ShmR
   return {
     cell,
     video: shm ? VIDEO_SHM : VIDEO_PTY,
-    frame(firstId, frame, cols) {
-      const strips = frameStrips(frame)
+    frame(id, frame, cols, rows) {
+      const place = placeVirtual(id, cols, rows)
       if (shm) {
-        latest.set(firstId, ++calls)
+        latest.set(id, ++calls)
         let out: string
         try {
-          out = strips.map((s, i) => transmitShm(firstId + i, frame.width, s.height, shm.put(s.rgb)) + placeVirtual(firstId + i, cols, 1)).join('')
+          out = transmitShm(id, frame.width, frame.height, shm.put(frame.rgb)) + place
         } catch {
           // /dev/shm full or gone: this frame is passed over
           return
         }
         write(whole(out))
-        return shownNow(firstId, strips.length)
+        return shownNow(id, 1)
       }
       if (isPacking) return
       isPacking = true
       const call = ++calls
-      latest.set(firstId, call)
-      Promise.all(strips.map(s => deflated(s.rgb)))
+      latest.set(id, call)
+      deflated(frame.rgb)
         .then(packed => {
-          if (latest.get(firstId) !== call) return
-          write(whole(strips.map((s, i) => transmitDeflated(firstId + i, frame.width, s.height, packed[i], 24) + placeVirtual(firstId + i, cols, 1)).join('')))
-          shownNow(firstId, strips.length)
+          if (latest.get(id) !== call) return
+          write(whole(transmitDeflated(id, frame.width, frame.height, packed, 24) + place))
+          shownNow(id, 1)
         })
         .catch(() => undefined)
         .finally(() => (isPacking = false))

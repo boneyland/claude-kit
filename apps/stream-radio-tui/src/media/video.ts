@@ -66,13 +66,15 @@ export function videoArgs(job: VideoJob): string[] {
   ]
 }
 
-// The decode's size for a cols × rows box: each strip a whole number of pixel
-// rows, in the cells' shape, within the limits.
+// The decode's size for a cols × rows box: the box's shape, as large as the
+// box in pixels or the limits allow. A whole number of pixels per row of
+// cells, rounded down across, so the terminal scales it to fill the box's
+// height and its width to within a pixel.
 export function decodeSize(cols: number, rows: number, cell: Cell, limits: VideoLimits): { width: number; height: number } {
   const across = cols * cell.width
   let k = Math.min(cell.height, Math.floor(limits.maxHeight / rows), Math.floor((limits.maxWidth * cell.height) / across))
   k = Math.max(1, k)
-  return { width: Math.max(2, Math.round((across * k) / cell.height)), height: rows * k }
+  return { width: Math.max(2, Math.floor((across * k) / cell.height)), height: rows * k }
 }
 
 // A running decode. read(): the next frame, or null when none is ready yet.

@@ -3,9 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { inflateSync } from 'node:zlib'
-import { placeVirtual, transmitShm } from '../src/gfx/kitty'
+import { deleteImage, MAX_IMAGE_ROWS, placeholderRowOf, placeVirtual, transmitShm } from '../src/gfx/kitty'
 import { parseProbeReply, probeQuery } from '../src/gfx/probe'
-import { frameStrips, kittyGraphics, syncedStdout, VIDEO_PTY, VIDEO_SHM } from '../src/gfx/screen'
+import { kittyGraphics, syncedStdout, VIDEO_PTY, VIDEO_SHM } from '../src/gfx/screen'
 import { EventEmitter } from 'node:events'
 import { probeObject, shmRing } from '../src/gfx/shm'
 import { videoTrack } from '../src/ui/Video'
@@ -70,34 +70,29 @@ describe('the shared-memory probe', () => {
 })
 
 describe('frames on screen', () => {
-  const frame = { width: 2, height: 4, rows: 2, rgb: new Uint8Array(2 * 4 * 3).map((_, i) => i) }
+  const frame = { width: 2, height: 4, rgb: new Uint8Array(2 * 4 * 3).map((_, i) => i) }
   const capture = () => {
     const out: string[] = []
     return { out, write: (s: string) => void out.push(s), text: () => out.join('') }
   }
-  test('frameStrips cuts a frame into one strip per row', () => {
-    const strips = frameStrips(frame)
-    expect(strips.map(s => s.height)).toEqual([2, 2])
-    expect(strips[1].rgb[0]).toBe(12)
-  })
-  test('through shared memory: one object per strip, named on the pty, placed as a row', () => {
+  test('through shared memory: the frame is one object, named on the pty, placed over the whole box', () => {
     const dir = tmp()
     const c = capture()
     const g = kittyGraphics(c.write, { width: 8, height: 16 }, shmRing(1000, { dir, prefix: 'f-' }))
     expect(g.video).toBe(VIDEO_SHM)
-    g.frame(301, frame, 5)
+    g.frame(301, frame, 5, 3)
     const parts = escapes(c.text())
-    expect(parts.map(p => p[0])).toEqual(['a=t,q=2,f=24,t=s,s=2,v=2,S=12,i=301', 'a=p,U=1,q=2,i=301,c=5,r=1', 'a=t,q=2,f=24,t=s,s=2,v=2,S=12,i=302', 'a=p,U=1,q=2,i=302,c=5,r=1'])
-    const name = Buffer.from(parts[2][1], 'base64').toString()
-    expect([...fs.readFileSync(dir + name)]).toEqual([...frame.rgb.subarray(12)])
+    expect(parts.map(p => p[0])).toEqual(['a=t,q=2,f=24,t=s,s=2,v=4,S=24,i=301', 'a=p,U=1,q=2,i=301,c=5,r=3'])
+    const name = Buffer.from(parts[0][1], 'base64').toString()
+    expect([...fs.readFileSync(dir + name)]).toEqual([...frame.rgb])
   })
   test('each frame is written whole, inside synchronized output', async () => {
     const c = capture()
     const g = kittyGraphics(c.write, { width: 8, height: 16 }, shmRing(1000, { dir: tmp(), prefix: 'f-' }))
-    g.frame(301, frame, 5)
+    g.frame(301, frame, 5, 3)
     const p = capture()
     const gp = kittyGraphics(p.write, { width: 8, height: 16 })
-    gp.frame(301, frame, 5)
+    gp.frame(301, frame, 5, 3)
     await new Promise(r => setTimeout(r, 50))
     for (const out of [c.out[0], p.out[0]]) {
       expect(out.startsWith('\x1b[?2026h')).toBe(true)
@@ -107,32 +102,45 @@ describe('frames on screen', () => {
   test('a frame whose shared memory cannot be written is passed over', () => {
     const c = capture()
     const g = kittyGraphics(c.write, { width: 8, height: 16 }, shmRing(1000, { dir: '/nonexistent-srt', prefix: 'f-' }))
-    expect(() => g.frame(301, frame, 5)).not.toThrow()
+    expect(() => g.frame(301, frame, 5, 3)).not.toThrow()
     expect(c.text()).toBe('')
   })
   test('through the pty: compressed RGB, and a frame that comes while one compresses is passed over', async () => {
     const c = capture()
     const g = kittyGraphics(c.write, { width: 8, height: 16 })
     expect(g.video).toBe(VIDEO_PTY)
-    g.frame(301, frame, 5)
-    g.frame(301, { ...frame, rgb: new Uint8Array(24).fill(9) }, 5)
+    g.frame(301, frame, 5, 3)
+    g.frame(301, { ...frame, rgb: new Uint8Array(24).fill(9) }, 5, 3)
     await new Promise(r => setTimeout(r, 50))
     const parts = escapes(c.text())
-    expect(parts.filter(p => p[0].startsWith('a=t'))).toHaveLength(2)
-    expect(parts[0][0]).toBe('a=t,q=2,f=24,o=z,s=2,v=2,i=301,m=0')
-    expect([...inflateSync(Buffer.from(parts[0][1], 'base64'))]).toEqual([...frame.rgb.subarray(0, 12)])
-    expect(c.text()).toContain(placeVirtual(302, 5, 1))
+    expect(parts.filter(p => p[0].startsWith('a=t'))).toHaveLength(1)
+    expect(parts[0][0]).toBe('a=t,q=2,f=24,o=z,s=2,v=4,i=301,m=0')
+    expect([...inflateSync(Buffer.from(parts[0][1], 'base64'))]).toEqual([...frame.rgb])
+    expect(c.text()).toContain(placeVirtual(301, 5, 3))
   })
-  test('dropAll deletes the video rows and the objects still alive', () => {
+  test('dropAll deletes the video and the objects still alive', () => {
     const dir = tmp()
     const c = capture()
     const g = kittyGraphics(c.write, { width: 8, height: 16 }, shmRing(1000, { dir, prefix: 'f-' }))
-    g.frame(301, frame, 5)
+    g.frame(301, frame, 5, 3)
     c.out.length = 0
     g.dropAll()
-    expect(c.text()).toContain('i=301')
-    expect(c.text()).toContain('i=302')
+    expect(c.text()).toBe(deleteImage(301))
     expect(fs.readdirSync(dir)).toEqual([])
+  })
+})
+
+describe('placeholderRowOf', () => {
+  const P = '\u{10EEEE}'
+  test("the row's first cell carries its row mark; the rest are bare, for kitty to number", () => {
+    const row = placeholderRowOf(0x010203, 2, 4)
+    expect(row).toBe(`\x1b[38;2;1;2;3m${P}̎${P}${P}${P}\x1b[39m`)
+    expect(placeholderRowOf(1, 0, 1)).toContain(`${P}̅`)
+  })
+  test('one image spans up to 100 rows, each with its own mark', () => {
+    expect(MAX_IMAGE_ROWS).toBe(100)
+    const marks = [...Array(MAX_IMAGE_ROWS).keys()].map(i => [...placeholderRowOf(1, i, 1)].at(-6))
+    expect(new Set(marks).size).toBe(100)
   })
 })
 
