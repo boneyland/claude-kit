@@ -13,7 +13,12 @@ import { trace as defaultTrace, type Trace } from '../trace'
 // pipe and the memory held is a frame or two, however long the video.
 
 // What decodes, from where, into a width × height box, `fps` frames a second.
-export type VideoJob = { target: string; start: number; width: number; height: number; fps: number; client?: string }
+export type VideoJob = { target: string; start: number; width: number; height: number; fps: number; client?: string; stream?: Stream }
+
+// A URL's stream, looked up once with yt-dlp: the media URL itself and the
+// HTTP headers to fetch it with. A decode given one opens it straight, with
+// no ytdl of its own.
+export type Stream = { url: string; headers: Record<string, string> }
 
 // The YouTube format to decode: video alone (the player has the sound), no
 // bigger than needed, else whatever there is.
@@ -53,24 +58,28 @@ export function frameFilter(width: number, height: number, fps: number): string 
   ].join(',')
 }
 
+const isUrl = (target: string) => /^[a-z][\w+.-]*:\/\//i.test(target)
+
 export function videoArgs(job: VideoJob): string[] {
   const { target, start, width, height, fps, client } = job
-  const isUrl = /^[a-z][\w+.-]*:\/\//i.test(target)
   return [
     '--audio=no',
     '--sub=no',
     // --start lands on the frame asked for, not the keyframe before it
     '--hr-seek=yes',
     `--start=${Math.max(0, start).toFixed(3)}`,
-    ...(isUrl ? ['--ytdl=yes', `--ytdl-format=${ytdlFormat(height)}`] : ['--ytdl=no']),
-    ...(client ? [`--ytdl-raw-options-append=extractor-args=youtube:player_client=${client}`] : []),
+    ...(job.stream
+      ? ['--ytdl=no', ...Object.entries(job.stream.headers).map(([k, v]) => `--http-header-fields-append=${k}: ${v}`)]
+      : isUrl(target)
+        ? ['--ytdl=yes', `--ytdl-format=${ytdlFormat(height)}`, ...(client ? [`--ytdl-raw-options-append=extractor-args=youtube:player_client=${client}`] : [])]
+        : ['--ytdl=no']),
     `--vf=lavfi=[${frameFilter(width, height, fps)}]`,
     '--o=-',
     '--of=rawvideo',
     '--ovc=rawvideo',
     '--really-quiet',
     '--',
-    target,
+    job.stream?.url ?? target,
   ]
 }
 
@@ -155,12 +164,123 @@ export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spaw
     },
   }
   running.add(decoder)
+  // a loop waiting on frames hears that there will be none
   const end = () => {
+    if (isEnded) return
     isEnded = true
     running.delete(decoder)
+    if (!isKilled) ready()
   }
   child.on('error', end)
   child.on('close', end)
+  return decoder
+}
+
+// Each URL's stream, by URL, format and client: a seek starts a new decode,
+// and yt-dlp looking the URL up again each time cost more than the decode.
+// Kept for the last few, as a lookup in flight or its answer (null: failed).
+const streams = new Map<string, Promise<Stream | null>>()
+const STREAMS_KEPT = 4
+const LOOKUP_TIMEOUT_MS = 60_000
+// yt-dlp's answer is one video's JSON, a few hundred KB; past this it is cut off
+const LOOKUP_MAX_BYTES = 16 << 20
+
+function lookUp(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
+  return new Promise(resolve => {
+    const args = ['-J', '--no-playlist', '-f', ytdlFormat(job.height), ...(job.client ? ['--extractor-args', `youtube:player_client=${job.client}`] : []), '--', job.target]
+    let child: ReturnType<Spawn>
+    try {
+      child = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'ignore'] })
+    } catch {
+      return resolve(null)
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    const timer = setTimeout(() => child.kill('SIGKILL'), LOOKUP_TIMEOUT_MS)
+    child.stdout?.on('data', (c: Buffer) => {
+      size += c.length
+      if (size > LOOKUP_MAX_BYTES) child.kill('SIGKILL')
+      else chunks.push(c)
+    })
+    child.on('error', () => undefined)
+    child.on('close', (code: number | null) => {
+      clearTimeout(timer)
+      if (code !== 0) return resolve(null)
+      try {
+        const info = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        const url = info.url ?? info.requested_formats?.[0]?.url
+        const headers = (info.http_headers ?? info.requested_formats?.[0]?.http_headers ?? {}) as Record<string, string>
+        resolve(typeof url === 'string' ? { url, headers } : null)
+      } catch {
+        resolve(null)
+      }
+    })
+  })
+}
+
+// A decode of a URL that yt-dlp looks up once (see `streams`): every decode of
+// it after the first opens the stream straight. Should the lookup fail, or a
+// decode of the stream end without a frame (its URL expired, hours on), the
+// decode goes through mpv's ytdl as before, and the next one looks it up
+// again. A file opens as openDecoder does.
+export function openStream(job: VideoJob, opts: { player?: string; spawn?: Spawn } = {}): Decoder {
+  if (!isUrl(job.target)) return openDecoder(job, opts)
+  const { spawn = nodeSpawn } = opts
+  const key = `${job.target}\n${ytdlFormat(job.height)}\n${job.client ?? ''}`
+  let found = streams.get(key)
+  if (!found) {
+    found = lookUp(job, spawn)
+    streams.set(key, found)
+    while (streams.size > STREAMS_KEPT) streams.delete(streams.keys().next().value as string)
+  }
+  const lookup = found
+  let inner: Decoder | undefined
+  let isDirect = false
+  let isKilled = false
+  let ready = () => undefined as void
+  // the stream gave nothing: forget it, and decode through ytdl instead
+  const check = () => {
+    if (!inner || !isDirect || !inner.failed || isKilled) return
+    if (streams.get(key) === lookup) streams.delete(key)
+    begin(undefined)
+  }
+  const begin = (stream: Stream | undefined) => {
+    inner?.kill()
+    isDirect = !!stream
+    inner = openDecoder({ ...job, stream }, opts)
+    inner.onReady?.(() => {
+      check()
+      ready()
+    })
+    ready()
+  }
+  const decoder: Decoder = {
+    onReady(fn) {
+      ready = fn
+    },
+    read() {
+      check()
+      return isKilled ? null : (inner?.read() ?? null)
+    },
+    get ended() {
+      return !!inner?.ended && !(isDirect && inner.failed)
+    },
+    get failed() {
+      check()
+      return !!inner?.failed && !isDirect
+    },
+    kill() {
+      isKilled = true
+      inner?.kill()
+      running.delete(decoder)
+    },
+  }
+  // until it has a decode of its own, killDecoders stops it here
+  running.add(decoder)
+  void lookup.then(stream => {
+    running.delete(decoder)
+    if (!isKilled) begin(stream ?? undefined)
+  })
   return decoder
 }
 
@@ -216,6 +336,9 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
   let dec: Decoder | undefined
   let start = 0
   let read = 0 // frames read from this decode
+  // its first frame, taken as soon as it comes so how long mpv took is timed
+  // then, not when the frame is due; held until it is
+  let held: Buffer | null = null
   let epoch = -1
   let isStopped = false
   let lead = START_LEAD_S
@@ -230,6 +353,7 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     start = isPaused ? at : at + lead
     dec = open(start)
     read = 0
+    held = null
     isSpent = false
     openedAt = ms()
     shownAt = openedAt
@@ -263,14 +387,18 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     const now = clock()
     if (!now || !dec || isStopped || isSpent) return
     const want = Math.floor((now.seconds - start) * fps)
-    let last: Buffer | null = null
-    while (read <= want) {
-      const frame = dec.read()
-      if (!frame) break
-      if (read === 0) {
+    if (read === 0 && !held) {
+      held = dec.read()
+      if (held) {
         lead = Math.min(LEAD_BOUNDS_S[1], Math.max(LEAD_BOUNDS_S[0], (ms() - openedAt) / 1000 + LEAD_MARGIN_S))
         trace('first', { tookMs: Math.round(ms() - openedAt) })
       }
+    }
+    let last: Buffer | null = null
+    while (read <= want) {
+      const frame = read === 0 ? held : dec.read()
+      if (!frame) break
+      if (read === 0) held = null
       read++
       last = frame
     }
@@ -281,7 +409,7 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
       show(last)
       // late: how far past its planned moment (TICK_AFTER_DUE after due) it was shown
       trace('frame', { idx: read - 1, pos: now.seconds, start, fps, lateMs: Math.round(((now.seconds - start) * fps - (read - 1) - TICK_AFTER_DUE) * (1000 / fps) * 10) / 10 })
-    } else if (!last && dec.failed) {
+    } else if (!last && !held && dec.failed) {
       if (hasShown) {
         // began past the end: the video has played here, so it isn't broken
         isSpent = true

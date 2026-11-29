@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { killDecoders, openDecoder, runVideo, START_LEAD_S, TICK_AFTER_DUE, videoArgs, type Decoder } from '../src/media/video'
+import { killDecoders, openDecoder, openStream, runVideo, START_LEAD_S, TICK_AFTER_DUE, videoArgs, type Decoder } from '../src/media/video'
 import { fakeSpawn } from './fake-spawn'
 
 const job = { target: '/m/clip.mp4', start: 12.5, width: 4, height: 2, fps: 10 }
@@ -43,6 +43,14 @@ describe('openDecoder', () => {
     expect(d.read()).toBeNull()
     expect(children[0].args[0]).toBe('--no-config')
     d.kill()
+  })
+  test('an mpv that ends calls onReady once it has, so a loop waiting on it hears that it failed', async () => {
+    const { spawn } = fakeSpawn(() => ({ chunks: [], code: 2 }))
+    const d = openDecoder(job, { spawn })
+    const failedWhenHeard: boolean[] = []
+    d.onReady?.(() => void failedWhenHeard.push(d.failed))
+    for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r))
+    expect(failedWhenHeard.at(-1)).toBe(true)
   })
   test('an mpv that ends without a frame has failed; one that sent frames has not', async () => {
     const bad = fakeSpawn(() => ({ chunks: [], code: 2 }))
@@ -87,6 +95,77 @@ function manualTimers() {
     delays: () => asked,
   }
 }
+
+describe('openStream', () => {
+  const frame = (n: number) => Buffer.alloc(4 * 2 * 3, n)
+  const info = (url: string) => JSON.stringify({ url, http_headers: { 'User-Agent': 'UA (X11, like Gecko)', Accept: '*/*' } })
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r))
+  }
+  const ofCmd = <C extends { cmd: string }>(children: C[], cmd: string) => children.filter(c => c.cmd === cmd)
+  test('a URL is looked up once: each decode opens the stream itself, with its headers', async () => {
+    const { spawn, children } = fakeSpawn(args => (args.includes('-J') ? { chunks: [info('https://cdn.example/v1')], code: 0 } : { chunks: [frame(1)] }))
+    const target = 'https://youtu.be/once0000001'
+    const a = openStream({ ...job, target, client: 'android' }, { spawn })
+    await settle()
+    const b = openStream({ ...job, target, start: 40, client: 'android' }, { spawn })
+    await settle()
+    const lookups = ofCmd(children, 'yt-dlp')
+    expect(lookups).toHaveLength(1)
+    expect(lookups[0].args).toEqual(['-J', '--no-playlist', '-f', 'bv*[height<=240]/b[height<=240]/wv*/w', '--extractor-args', 'youtube:player_client=android', '--', target])
+    const decodes = ofCmd(children, 'mpv')
+    expect(decodes).toHaveLength(2)
+    for (const d of decodes) {
+      expect(d.args).toContain('--ytdl=no')
+      expect(d.args).toContain('--http-header-fields-append=User-Agent: UA (X11, like Gecko)')
+      expect(d.args.slice(-2)).toEqual(['--', 'https://cdn.example/v1'])
+    }
+    expect(decodes[1].args).toContain('--start=40.000')
+    expect(a.read()?.[0]).toBe(1)
+    a.kill()
+    b.kill()
+  })
+  test('a stream that ends without a frame (its URL expired) goes through ytdl instead, and the next decode looks it up again', async () => {
+    const { spawn, children } = fakeSpawn(args => {
+      if (args.includes('-J')) return { chunks: [info('https://cdn.example/old')], code: 0 }
+      if (args.includes('--ytdl=yes')) return { chunks: [frame(7)] }
+      return { chunks: [], code: 2 }
+    })
+    const target = 'https://youtu.be/expired0001'
+    const d = openStream({ ...job, target }, { spawn })
+    await settle()
+    expect(ofCmd(children, 'mpv').map(c => c.args.includes('--ytdl=yes'))).toEqual([false, true])
+    expect(d.failed).toBe(false)
+    expect(d.read()?.[0]).toBe(7)
+    openStream({ ...job, target }, { spawn }).kill()
+    await settle()
+    expect(ofCmd(children, 'yt-dlp')).toHaveLength(2)
+    d.kill()
+  })
+  test('a lookup that fails: the decode goes through ytdl', async () => {
+    const { spawn, children } = fakeSpawn(args => (args.includes('-J') ? { chunks: [], code: 1 } : { chunks: [frame(3)] }))
+    const d = openStream({ ...job, target: 'https://youtu.be/nolookup001' }, { spawn })
+    await settle()
+    const decodes = ofCmd(children, 'mpv')
+    expect(decodes).toHaveLength(1)
+    expect(decodes[0].args).toContain('--ytdl=yes')
+    expect(d.read()?.[0]).toBe(3)
+    d.kill()
+  })
+  test('a file opens at once, with no lookup', () => {
+    const { spawn, children } = fakeSpawn(() => ({ chunks: [] }))
+    openStream(job, { spawn }).kill()
+    expect(children.map(c => c.cmd)).toEqual(['mpv'])
+  })
+  test('killed before the lookup answers, it opens no decode', async () => {
+    const { spawn, children } = fakeSpawn(args => (args.includes('-J') ? { chunks: [info('https://cdn.example/v2')], code: 0 } : { chunks: [frame(1)] }))
+    const d = openStream({ ...job, target: 'https://youtu.be/killedearly' }, { spawn })
+    d.kill()
+    await settle()
+    expect(ofCmd(children, 'mpv')).toHaveLength(0)
+    expect(d.read()).toBeNull()
+  })
+})
 
 describe('killDecoders', () => {
   test('kills every decode still running, and none that ended', async () => {
@@ -189,6 +268,29 @@ describe('runVideo', () => {
     t.tick()
     expect(opened[1]).toBeCloseTo(60 + 1.2 + 0.1)
   })
+  test('a first frame ready before its moment is timed when it came, and still shown at its moment', () => {
+    const t = manualTimers()
+    const opened: number[] = []
+    const shown: number[] = []
+    let ms = 0
+    let now = { seconds: 5, epoch: 0 }
+    let ready = false
+    let n = 0
+    runVideo({ open: s => { opened.push(s); ready = false; n = 0; return { read: () => (ready ? Buffer.from([n++]) : null), ended: false, failed: false, kill: () => undefined } }, clock: () => now, show: f => shown.push(f[0]), fps: 10, onFail: () => undefined, timers: t.timers, now: () => ms })
+    t.tick() // opens at 5 + the lead
+    ms = 200 // mpv took 0.2 s, well inside the lead
+    now = { seconds: 5.2, epoch: 0 }
+    ready = true
+    t.tick()
+    expect(shown).toEqual([]) // not due yet
+    ms = 500
+    now = { seconds: 5 + START_LEAD_S, epoch: 0 }
+    t.tick()
+    expect(shown).toEqual([0]) // the frame held since, at its moment
+    now = { seconds: 60, epoch: 1 }
+    t.tick()
+    expect(opened[1]).toBeCloseTo(60 + 0.2 + 0.1)
+  })
   test('each tick comes a little after the next frame is due, not on a fixed beat', () => {
     const t = manualTimers()
     let now = { seconds: 5, epoch: 0 }
@@ -209,7 +311,8 @@ describe('runVideo', () => {
     t.tick()
     now = { seconds: 60, epoch: 1 }
     t.tick()
-    expect(opened).toEqual([5 + START_LEAD_S, 60 + START_LEAD_S])
+    expect(opened[0]).toBe(5 + START_LEAD_S)
+    expect(opened[1]).toBeCloseTo(60.2) // its first frame came at once: the least lead
     expect(decs[0].killed).toBe(true)
   })
   test('a decode far behind the position starts over there', () => {
