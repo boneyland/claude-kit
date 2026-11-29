@@ -37,20 +37,49 @@ def mem_available_mb() -> int:
 
 
 class CpuSampler:
-    """CPU use, once a second, of kitty and everything under it (the TUI, its
-    video decode) and of the run's player (detached, found by the throwaway
-    folder in its arguments). Named by what each is."""
+    """CPU use, four times a second, of kitty and everything under it (the TUI,
+    its video decodes and their yt-dlp) and of the run's player (detached,
+    found by the throwaway folder in its arguments) and its children. Named by
+    what each is.
+
+    A decode lives a moment when the video is sought, so a process is counted
+    from 0 when it starts between samples, and when one has ended, what it used
+    after the last sample is read from its parent's reaped-children time
+    (cutime + cstime). A process that starts and ends between two samples is
+    counted that way too, as `<parent>: ended child`."""
+
+    INTERVAL = 0.25
 
     def __init__(self, kitty_pid: int, root: str):
         self.kitty, self.root = kitty_pid, root
         self.hz = os.sysconf('SC_CLK_TCK')
-        self.last: dict[int, tuple[float, int]] = {}
+        # pid -> (name, ppid, own ticks, reaped-children ticks)
+        self.last: dict[int, tuple[str, int, int, int]] = {}
         self.at = 0.0
+        self.start = 0.0
         self.got: dict[str, list[float]] = {}
+        self.ticks: dict[str, float] = {}
+        self.series: list[dict] = []
 
-    def _procs(self) -> dict[int, tuple[str, int]]:
-        found: dict[int, tuple[str, int]] = {}
-        stats = {}
+    def _name(self, pid: int, cmd: str, chain: list[str]) -> str:
+        exe = os.path.basename(cmd.split(' ')[0]) if cmd else '?'
+        is_ytdl = 'yt-dlp' in cmd or 'youtube-dl' in cmd
+        if pid == self.kitty:
+            return 'kitty'
+        if 'player' in chain:
+            if self.root in cmd and exe.startswith('mpv'):
+                return 'player (mpv)'
+            return 'player: yt-dlp' if is_ytdl else f'player: {exe}'
+        if '--o=-' in cmd:
+            return 'video decode (mpv)'
+        if 'decode' in chain:
+            return 'video decode: yt-dlp' if is_ytdl else f'video decode: {exe}'
+        if exe == 'node' or cmd.startswith('node'):
+            return 'TUI (node)'
+        return f'other: {exe}'
+
+    def _procs(self) -> dict[int, tuple[str, int, int, int]]:
+        stats: dict[int, tuple[int, int, int, str]] = {}
         for p in os.listdir('/proc'):
             if not p.isdigit():
                 continue
@@ -58,50 +87,69 @@ class CpuSampler:
                 with open(f'/proc/{p}/stat') as f:
                     s = f.read()
                 with open(f'/proc/{p}/cmdline', 'rb') as f:
-                    cmd = f.read().replace(b'\0', b' ').decode(errors='replace')
+                    cmd = f.read().replace(b'\0', b' ').decode(errors='replace').strip()
             except OSError:
                 continue
             rest = s[s.rindex(')') + 2:].split()
-            stats[int(p)] = (int(rest[1]), int(rest[11]) + int(rest[12]), cmd)  # ppid, utime+stime
-        under = {self.kitty}
+            # ppid, utime+stime, cutime+cstime
+            stats[int(p)] = (int(rest[1]), int(rest[11]) + int(rest[12]), int(rest[13]) + int(rest[14]), cmd)
+        roots = {self.kitty: 'kitty'}
+        for pid, (_, _, _, cmd) in stats.items():
+            if self.root in cmd and os.path.basename(cmd.split(' ')[0]).startswith('mpv'):
+                roots[pid] = 'player'
+        # every process under a root, with the kinds of its ancestors
+        kinds: dict[int, list[str]] = {pid: [k] for pid, k in roots.items()}
         changed = True
         while changed:
             changed = False
-            for pid, (ppid, _, _) in stats.items():
-                if ppid in under and pid not in under:
-                    under.add(pid)
+            for pid, (ppid, _, _, cmd) in stats.items():
+                if ppid in kinds and pid not in kinds:
+                    kinds[pid] = kinds[ppid] + (['decode'] if '--o=-' in cmd else [])
                     changed = True
-        for pid, (_, ticks, cmd) in stats.items():
-            if pid == self.kitty:
-                name = 'kitty'
-            elif pid in under and '--o=-' in cmd:
-                name = 'video decode (mpv)'
-            elif pid in under and cmd.startswith('node'):
-                name = 'TUI (node)'
-            elif self.root in cmd and 'mpv' in cmd.split(' ')[0]:
-                name = 'player (mpv)'
-            else:
-                continue
-            found[pid] = (name, ticks)
-        return found
+        return {pid: (self._name(pid, stats[pid][3], chain), stats[pid][0], stats[pid][1], stats[pid][2]) for pid, chain in kinds.items()}
 
     def sample(self) -> None:
         now = time.time()
-        if now - self.at < 1:
+        if now - self.at < self.INTERVAL:
             return
         procs = self._procs()
         if self.at:
             per: dict[str, float] = {}
-            for pid, (name, ticks) in procs.items():
-                if pid in self.last:
-                    per[name] = per.get(name, 0) + (ticks - self.last[pid][1]) / self.hz / (now - self.at) * 100
-            for name, pct in per.items():
-                self.got.setdefault(name, []).append(pct)
-        self.last = {pid: (now, t) for pid, (_, t) in procs.items()}
+
+            def add(name: str, ticks: float) -> None:
+                if ticks > 0:
+                    per[name] = per.get(name, 0) + ticks
+
+            gone = {pid: v for pid, v in self.last.items() if pid not in procs}
+            for pid, (name, _, own, child) in procs.items():
+                was = self.last.get(pid)
+                if was is None:
+                    add(name, own + child)  # started since the last sample
+                    continue
+                add(name, own - was[2])
+                # children reaped since: what they used after they were last seen
+                reaped = child - was[3]
+                ended = [g for g in gone.values() if g[1] == pid]
+                if reaped > 0:
+                    rest = reaped - sum(g[2] + g[3] for g in ended)
+                    kinds = {g[0] for g in ended}
+                    add(kinds.pop() if len(kinds) == 1 else f'{name}: ended child', rest)
+            secs = now - self.at
+            for n, t in per.items():
+                self.ticks[n] = self.ticks.get(n, 0) + t
+                self.got.setdefault(n, []).append(t / self.hz / secs * 100)
+            self.series.append({'t': round(now - self.start, 2), 'pct': {n: round(t / self.hz / secs * 100, 1) for n, t in per.items()}})
+        else:
+            self.start = now
+        self.last = procs
         self.at = now
 
     def summary(self) -> dict[str, dict[str, float]]:
-        return {n: {'median': round(sorted(v)[len(v) // 2], 1), 'max': round(max(v), 1)} for n, v in self.got.items()}
+        out = {}
+        for n, v in self.got.items():
+            s = sorted(v)
+            out[n] = {'median': round(s[len(s) // 2], 1), 'max': round(s[-1], 1), 'cpuSeconds': round(self.ticks[n] / self.hz, 2)}
+        return out
 
 
 def parse_keys(spec: list[str]) -> list[tuple[float, str]]:
@@ -128,7 +176,7 @@ def main() -> int:
     ap.add_argument('--for', dest='run_for', type=float, default=None, help='run this many seconds, then quit the TUI with q (no shot is taken unless --shot is given)')
     ap.add_argument('--trace', action='store_true', help='write the TUI\'s timing trace to OUT/trace.jsonl (STREAM_RADIO_TUI_TRACE; read it with tui-kitty-test/analyse.py)')
     ap.add_argument('--profile', action='store_true', help='write a CPU profile of the TUI to OUT/*.cpuprofile (needs --for: the profile is written as the TUI quits)')
-    ap.add_argument('--cpu', action='store_true', help='sample the CPU use of kitty, the TUI, the player and the video decode once a second')
+    ap.add_argument('--cpu', action='store_true', help='sample the CPU use of kitty, the TUI, the player, the video decodes and their yt-dlp four times a second (OUT/cpu.jsonl, per sample)')
     ap.add_argument('--env', action='append', default=[], help='KEY=VALUE for the TUI\'s environment (repeatable)')
     a = ap.parse_args()
     if a.profile and a.run_for is None:
@@ -262,6 +310,9 @@ def main() -> int:
         report['profiles'] = sorted(os.path.join(out, f) for f in os.listdir(out) if f.endswith('.cpuprofile'))
     if cpu:
         report['cpuPercent'] = cpu.summary()
+        with open(os.path.join(out, 'cpu.jsonl'), 'w') as f:
+            f.writelines(json.dumps(r) + '\n' for r in cpu.series)
+        report['cpuSeries'] = os.path.join(out, 'cpu.jsonl')
     print(json.dumps(report, indent=1))
     shots_ok = all(s['png'] for s in taken) and (taken or a.run_for is not None)
     return 0 if shots_ok and not killed else 1
