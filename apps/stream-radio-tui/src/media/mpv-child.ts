@@ -1,10 +1,33 @@
-import { spawn as nodeSpawn } from 'node:child_process'
+import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
 import os from 'node:os'
 
 // The nice level of the TUI's own mpvs (0 is the usual, 19 the lowest).
 const BACKGROUND_PRIORITY = 10
 
 export type Spawn = typeof nodeSpawn
+
+// A child of the TUI's own, stdout piped, in its own process group, so a kill
+// takes its children too (ytdl's yt-dlp, yt-dlp's deno) and a closed
+// terminal's hangup doesn't reach it. isBelow: at BACKGROUND_PRIORITY, behind
+// the player and the TUI, so neither stutters while it runs.
+export function spawnBackground(cmd: string, args: string[], spawn: Spawn, isBelow = true): { child: ChildProcess; kill(): void } {
+  const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
+  if (isBelow && child.pid)
+    try {
+      os.setPriority(child.pid, BACKGROUND_PRIORITY)
+    } catch {
+      // gone already, or not allowed: it runs at the usual priority
+    }
+  const kill = () => {
+    try {
+      if (child.pid) process.kill(-child.pid, 'SIGKILL')
+      else child.kill('SIGKILL')
+    } catch {
+      child.kill('SIGKILL')
+    }
+  }
+  return { child, kill }
+}
 
 type Options = {
   signal?: AbortSignal
@@ -26,27 +49,15 @@ export function runMpv(args: string[], opts: Options): Promise<{ code: number | 
   const { signal, timeoutMs, maxBytes, onData, player = 'mpv', spawn = nodeSpawn } = opts
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('mpv: aborted'))
-    const child = spawn(player, ['--no-config', ...args], { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
-    // A waveform decodes as fast as a core allows: behind the player and the
-    // TUI, so neither stutters while it runs.
-    if (child.pid)
-      try {
-        os.setPriority(child.pid, BACKGROUND_PRIORITY)
-      } catch {
-        // gone already, or not allowed: it runs at the usual priority
-      }
+    // a waveform decodes as fast as a core allows: in the background
+    const { child, kill: killGroup } = spawnBackground(player, ['--no-config', ...args], spawn)
     const kept: Buffer[] = []
     let size = 0
     let failure: Error | undefined
     const kill = (why: string) => {
       if (failure) return
       failure = new Error(`mpv: ${why}`)
-      try {
-        if (child.pid) process.kill(-child.pid, 'SIGKILL')
-        else child.kill('SIGKILL')
-      } catch {
-        child.kill('SIGKILL')
-      }
+      killGroup()
     }
     const timer = setTimeout(() => kill(`timed out after ${timeoutMs} ms`), timeoutMs)
     const onAbort = () => kill('aborted')

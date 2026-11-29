@@ -1,7 +1,6 @@
 import { spawn as nodeSpawn } from 'node:child_process'
-import os from 'node:os'
 import type { Readable } from 'node:stream'
-import type { Spawn } from './mpv-child'
+import { spawnBackground, type Spawn } from './mpv-child'
 import type { Cell } from '../gfx/probe'
 import type { VideoLimits } from '../gfx/screen'
 import { trace as defaultTrace, type Trace } from '../trace'
@@ -100,16 +99,14 @@ export function decodeSize(cols: number, rows: number, cell: Cell, limits: Video
 // gone; failed, when it went without a frame.
 export type Decoder = { read(): Buffer | null; onReady?(fn: () => void): void; readonly ended: boolean; readonly failed: boolean; kill(): void }
 
-// Below the player and the TUI, as the art and waveform decodes are: a late
-// frame is skipped, a late sound is heard.
-const BACKGROUND_PRIORITY = 10
+// Every decode, and every yt-dlp lookup, still running. Each is its own
+// process group (spawnBackground), so a closed terminal's hangup doesn't
+// reach it; the TUI's ways out kill these.
+const running = new Set<{ kill(): void }>()
 
-// Every decode still running. Each is its own process group (below), so a
-// closed terminal's hangup doesn't reach it; the TUI's ways out kill these.
-const running = new Set<Decoder>()
-
-// Kills every decode still running: for the TUI's exits, which go before
-// React has run the cleanups that would.
+// Kills every decode and lookup still running: for the TUI's exits, which go
+// before React has run the cleanups that would, and which wait for any child
+// still running before the shell has its prompt back.
 export function killDecoders(): void {
   for (const dec of [...running]) dec.kill()
 }
@@ -117,14 +114,8 @@ export function killDecoders(): void {
 export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spawn } = {}): Decoder {
   const { player = 'mpv', spawn = nodeSpawn } = opts
   const bytes = job.width * job.height * 3
-  // its own process group, so a kill takes ytdl's children too
-  const child = spawn(player, ['--no-config', ...videoArgs(job)], { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
-  if (child.pid)
-    try {
-      os.setPriority(child.pid, BACKGROUND_PRIORITY)
-    } catch {
-      // gone already, or not allowed
-    }
+  // a late frame is skipped, a late sound is heard: in the background
+  const { child, kill: killGroup } = spawnBackground(player, ['--no-config', ...videoArgs(job)], spawn)
   const out = child.stdout as Readable
   let frames = 0
   let isEnded = false
@@ -154,12 +145,7 @@ export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spaw
     kill() {
       if (isKilled) return
       isKilled = true
-      try {
-        if (child.pid) process.kill(-child.pid, 'SIGKILL')
-        else child.kill('SIGKILL')
-      } catch {
-        child.kill('SIGKILL')
-      }
+      killGroup()
       out.destroy()
       running.delete(decoder)
     },
@@ -179,7 +165,8 @@ export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spaw
 
 // Each URL's stream, by URL, format and client: a seek starts a new decode,
 // and yt-dlp looking the URL up again each time cost more than the decode.
-// Kept for the last few, as a lookup in flight or its answer (null: failed).
+// Kept for the last few, as a lookup in flight or the stream it found; one
+// that failed is forgotten once a decode has heard so (see openStream).
 const streams = new Map<string, Promise<Stream | null>>()
 const STREAMS_KEPT = 4
 const LOOKUP_TIMEOUT_MS = 60_000
@@ -189,23 +176,28 @@ const LOOKUP_MAX_BYTES = 16 << 20
 function lookUp(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
   return new Promise(resolve => {
     const args = ['-J', '--no-playlist', '-f', ytdlFormat(job.height), ...(job.client ? ['--extractor-args', `youtube:player_client=${job.client}`] : []), '--', job.target]
-    let child: ReturnType<Spawn>
+    let started: ReturnType<typeof spawnBackground>
     try {
-      child = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'ignore'] })
+      // at the usual priority: the picture waits on it
+      started = spawnBackground('yt-dlp', args, spawn, false)
     } catch {
       return resolve(null)
     }
+    const { child, kill } = started
+    const lookup = { kill }
+    running.add(lookup)
     const chunks: Buffer[] = []
     let size = 0
-    const timer = setTimeout(() => child.kill('SIGKILL'), LOOKUP_TIMEOUT_MS)
+    const timer = setTimeout(kill, LOOKUP_TIMEOUT_MS)
     child.stdout?.on('data', (c: Buffer) => {
       size += c.length
-      if (size > LOOKUP_MAX_BYTES) child.kill('SIGKILL')
+      if (size > LOOKUP_MAX_BYTES) kill()
       else chunks.push(c)
     })
     child.on('error', () => undefined)
     child.on('close', (code: number | null) => {
       clearTimeout(timer)
+      running.delete(lookup)
       if (code !== 0) return resolve(null)
       try {
         const info = JSON.parse(Buffer.concat(chunks).toString('utf8'))
@@ -332,6 +324,8 @@ export function openStream(job: VideoJob, opts: { player?: string; spawn?: Spawn
   running.add(decoder)
   void lookup.then(stream => {
     running.delete(decoder)
+    // failed: forgotten, so the next decode looks it up again
+    if (!stream && streams.get(key) === lookup) streams.delete(key)
     if (!isKilled) begin(stream ?? undefined)
   })
   return decoder

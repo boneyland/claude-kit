@@ -151,6 +151,9 @@ describe('openStream', () => {
     expect(decodes[0].args).toContain('--ytdl=yes')
     expect(d.read()?.[0]).toBe(3)
     d.kill()
+    // not kept: the next decode looks it up again
+    openStream({ ...job, target: 'https://youtu.be/nolookup001' }, { spawn }).kill()
+    expect(ofCmd(children, 'yt-dlp')).toHaveLength(2)
   })
   test('a lookup started early, before the first decode, is the one that decode uses', async () => {
     const { spawn, children } = fakeSpawn(args => (args.includes('-J') ? { chunks: [info('https://cdn.example/v3')], code: 0 } : { chunks: [frame(1)] }))
@@ -257,6 +260,13 @@ describe('killDecoders', () => {
     expect(children.map(c => c.isKilled)).toEqual([true, true, false])
     expect(a.read()).toBeNull()
     expect(b.read()).toBeNull()
+  })
+  test('kills a yt-dlp lookup still running, so the TUI can exit', async () => {
+    const { spawn, children } = fakeSpawn(() => ({ chunks: [] }))
+    lookUpStream({ ...job, target: 'https://youtu.be/exitlookup1' }, { spawn })
+    expect(children.map(c => c.cmd)).toEqual(['yt-dlp'])
+    killDecoders()
+    expect(children[0].isKilled).toBe(true)
   })
 })
 
