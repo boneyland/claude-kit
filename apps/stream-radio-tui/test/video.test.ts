@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -112,7 +112,7 @@ describe('openStream', () => {
     await settle()
     const lookups = ofCmd(children, 'yt-dlp')
     expect(lookups).toHaveLength(1)
-    expect(lookups[0].args).toEqual(['-J', '--no-playlist', '-f', 'bv*[height<=240]/b[height<=240]/wv*/w', '--extractor-args', 'youtube:player_client=android', '--', target])
+    expect(lookups[0].args).toEqual(['-J', '--no-playlist', '--socket-timeout', '20', '-f', 'bv*[height<=240]/b[height<=240]/wv*/w', '--extractor-args', 'youtube:player_client=android', '--', target])
     const decodes = ofCmd(children, 'mpv')
     expect(decodes).toHaveLength(2)
     for (const d of decodes) {
@@ -154,6 +154,37 @@ describe('openStream', () => {
     // not kept: the next decode looks it up again
     openStream({ ...job, target: 'https://youtu.be/nolookup001' }, { spawn }).kill()
     expect(ofCmd(children, 'yt-dlp')).toHaveLength(2)
+  })
+  test('a lookup that fails again is kept: later decodes go through ytdl with no yt-dlp', async () => {
+    const { spawn, children } = fakeSpawn(args => (args.includes('-J') ? { chunks: [], code: 1 } : { chunks: [frame(3)] }))
+    const target = 'https://youtu.be/failtwice01'
+    for (let i = 0; i < 3; i++) {
+      const d = openStream({ ...job, target }, { spawn })
+      await settle()
+      expect(d.read()?.[0]).toBe(3)
+      d.kill()
+    }
+    expect(ofCmd(children, 'yt-dlp')).toHaveLength(2)
+  })
+  test('a lookup that timed out is kept: the next decode waits on no yt-dlp', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { spawn, children } = fakeSpawn(args => (args.includes('-J') ? {} : { chunks: [frame(4)] }))
+      const target = 'https://youtu.be/timedout001'
+      const d = openStream({ ...job, target }, { spawn })
+      vi.advanceTimersByTime(60_000)
+      await settle()
+      expect(ofCmd(children, 'yt-dlp')[0].isKilled).toBe(true)
+      expect(d.read()?.[0]).toBe(4)
+      d.kill()
+      const e = openStream({ ...job, target }, { spawn })
+      await settle()
+      expect(ofCmd(children, 'yt-dlp')).toHaveLength(1)
+      expect(e.read()?.[0]).toBe(4)
+      e.kill()
+    } finally {
+      vi.useRealTimers()
+    }
   })
   test('a lookup started early, before the first decode, is the one that decode uses', async () => {
     const { spawn, children } = fakeSpawn(args => (args.includes('-J') ? { chunks: [info('https://cdn.example/v3')], code: 0 } : { chunks: [frame(1)] }))

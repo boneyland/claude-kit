@@ -151,6 +151,9 @@ export async function playerStream(ask: Ask, target: string, height: number, o: 
   const id = youtubeId(target)
   if (!id) return null
   const until = now() + PLAYER_WAIT_MS
+  // null, unless it went unwanted while the player answered: then no yt-dlp
+  // starts after the TUI has killed its children on the way out
+  const forYtDlp = () => (isLive() ? null : undefined)
   for (;;) {
     if (!isLive()) return undefined
     const reply = await ask(['get_property', YTDL_RESULT]).catch(() => undefined)
@@ -160,15 +163,15 @@ export async function playerStream(ask: Ask, target: string, height: number, o: 
       try {
         info = JSON.parse(out)
       } catch {
-        return null
+        return forYtDlp()
       }
       // else the last track's, not cleared yet: wait for this one's
-      if (info?.id === id) return pickStream(info, height)
+      if (info?.id === id) return pickStream(info, height) ?? forYtDlp()
     } else if (typeof (await ask(['get_property', 'time-pos']).catch(() => undefined))?.data === 'number') {
       // playing, and no answer to read
-      return null
+      return forYtDlp()
     }
-    if (now() > until) return null
+    if (now() > until) return forYtDlp()
     await wait(PLAYER_POLL_MS)
   }
 }

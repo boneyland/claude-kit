@@ -267,6 +267,15 @@ describe('playerStream', () => {
     const { ask } = player({ [RESULT]: [{ data: { status: 1, stdout: '' } }] })
     expect(await playerStream(ask, target, 240, opts)).toBeNull()
   })
+  test('no longer wanted while the player answered (the TUI quit): undefined, not null, so no yt-dlp starts', async () => {
+    let isLive = true
+    const ask = async (cmd: readonly unknown[]) => {
+      if (cmd[1] !== 'time-pos') return undefined
+      isLive = false
+      return { data: 1.5 }
+    }
+    expect(await playerStream(ask, target, 240, { isLive: () => isLive, wait: async () => undefined })).toBeUndefined()
+  })
   test('not YouTube: null at once, nothing asked', async () => {
     const { ask, asked } = player({})
     expect(await playerStream(ask, 'https://example.com/v.m3u8', 240, opts)).toBeNull()

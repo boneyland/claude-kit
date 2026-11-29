@@ -8,8 +8,11 @@ export type Spawn = typeof nodeSpawn
 
 // A child of the TUI's own, stdout piped, in its own process group, so a kill
 // takes its children too (ytdl's yt-dlp, yt-dlp's deno) and a closed
-// terminal's hangup doesn't reach it. isBelow: at BACKGROUND_PRIORITY, behind
-// the player and the TUI, so neither stutters while it runs.
+// terminal's hangup doesn't reach it. Only the TUI's own kill stops it: a TUI
+// killed outright (SIGKILL, the OOM killer) leaves it to end of itself, as mpv
+// does once its pipe has no reader and yt-dlp at its --socket-timeout.
+// isBelow: at BACKGROUND_PRIORITY, behind the player and the TUI, so neither
+// stutters while it runs.
 export function spawnBackground(cmd: string, args: string[], spawn: Spawn, isBelow = true): { child: ChildProcess; kill(): void } {
   const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
   if (isBelow && child.pid)

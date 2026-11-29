@@ -165,17 +165,26 @@ export function openDecoder(job: VideoJob, opts: { player?: string; spawn?: Spaw
 
 // Each URL's stream, by URL, format and client: a seek starts a new decode,
 // and yt-dlp looking the URL up again each time cost more than the decode.
-// Kept for the last few, as a lookup in flight or the stream it found; one
-// that failed is forgotten once a decode has heard so (see openStream).
+// Kept for the last few, as a lookup in flight or what it found. One that
+// failed is forgotten once (see openStream), so the next decode tries again;
+// failed twice, or timed out, it is kept, and later decodes go to mpv's ytdl
+// straight rather than wait on yt-dlp failing again.
 const streams = new Map<string, Promise<Stream | null>>()
 const STREAMS_KEPT = 4
 const LOOKUP_TIMEOUT_MS = 60_000
+// yt-dlp waiting on a connection gives up past this, of itself: a lookup
+// left behind when the TUI is killed outright (its timer gone with it) ends
+const LOOKUP_SOCKET_TIMEOUT_S = 20
+// the lookups that timed out, and the keys already tried again
+const timedOut = new WeakSet<Promise<Stream | null>>()
+const triedAgain = new Set<string>()
 // yt-dlp's answer is one video's JSON, a few hundred KB; past this it is cut off
 const LOOKUP_MAX_BYTES = 16 << 20
 
 function lookUp(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
-  return new Promise(resolve => {
-    const args = ['-J', '--no-playlist', '-f', ytdlFormat(job.height), ...(job.client ? ['--extractor-args', `youtube:player_client=${job.client}`] : []), '--', job.target]
+  let isTimedOut = false
+  const found = new Promise<Stream | null>(resolve => {
+    const args = ['-J', '--no-playlist', '--socket-timeout', String(LOOKUP_SOCKET_TIMEOUT_S), '-f', ytdlFormat(job.height), ...(job.client ? ['--extractor-args', `youtube:player_client=${job.client}`] : []), '--', job.target]
     let started: ReturnType<typeof spawnBackground>
     try {
       // at the usual priority: the picture waits on it
@@ -188,7 +197,10 @@ function lookUp(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
     running.add(lookup)
     const chunks: Buffer[] = []
     let size = 0
-    const timer = setTimeout(kill, LOOKUP_TIMEOUT_MS)
+    const timer = setTimeout(() => {
+      isTimedOut = true
+      kill()
+    }, LOOKUP_TIMEOUT_MS)
     child.stdout?.on('data', (c: Buffer) => {
       size += c.length
       if (size > LOOKUP_MAX_BYTES) kill()
@@ -198,6 +210,7 @@ function lookUp(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
     child.on('close', (code: number | null) => {
       clearTimeout(timer)
       running.delete(lookup)
+      if (isTimedOut) timedOut.add(found)
       if (code !== 0) return resolve(null)
       try {
         const info = JSON.parse(Buffer.concat(chunks).toString('utf8'))
@@ -209,13 +222,14 @@ function lookUp(job: VideoJob, spawn: Spawn): Promise<Stream | null> {
       }
     })
   })
+  return found
 }
 
 // A decode of a URL that yt-dlp looks up once (see `streams`): every decode of
 // it after the first opens the stream straight. Should the lookup fail, or a
 // decode of the stream end without a frame (its URL expired, hours on), the
 // decode goes through mpv's ytdl as before, and the next one looks it up
-// again. A file opens as openDecoder does.
+// again (a failed lookup, once: see `streams`). A file opens as openDecoder does.
 const streamKey = (job: VideoJob) => `${job.target}\n${ytdlFormat(job.height)}\n${job.client ?? ''}`
 
 // The URL's stream: the lookup kept for it, or a new one. `first`, tried
@@ -274,6 +288,16 @@ export function lookUpStream(job: VideoJob, opts: { spawn?: Spawn; first?: () =>
   if (isUrl(job.target)) void streamOf(job, opts.spawn ?? nodeSpawn, opts.first)
 }
 
+// A lookup of `key` failed: forgotten the first time, so the next decode
+// tries again, unless it timed out (see `streams`).
+function forgetFailed(key: string): void {
+  const failed = streams.get(key)
+  if (!failed || timedOut.has(failed) || triedAgain.has(key)) return
+  streams.delete(key)
+  triedAgain.add(key)
+  while (triedAgain.size > STREAMS_KEPT * 4) triedAgain.delete(triedAgain.values().next().value as string)
+}
+
 export function openStream(job: VideoJob, opts: { player?: string; spawn?: Spawn } = {}): Decoder {
   if (!isUrl(job.target)) return openDecoder(job, opts)
   const { spawn = nodeSpawn } = opts
@@ -324,8 +348,7 @@ export function openStream(job: VideoJob, opts: { player?: string; spawn?: Spawn
   running.add(decoder)
   void lookup.then(stream => {
     running.delete(decoder)
-    // failed: forgotten, so the next decode looks it up again
-    if (!stream && streams.get(key) === lookup) streams.delete(key)
+    if (!stream && streams.get(key) === lookup) forgetFailed(key)
     if (!isKilled) begin(stream ?? undefined)
   })
   return decoder
