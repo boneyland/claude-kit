@@ -4,6 +4,7 @@ import { deleteImage, placeVirtual, transmitDeflated, transmitShm } from './kitt
 import type { Cell } from './probe'
 import type { ShmRing } from './shm'
 import { MOUSE_OFF } from '../mouse/sgr'
+import { trace as defaultTrace, type Trace } from '../trace'
 
 // How video is drawn: through shared memory, where size costs the pty
 // nothing, or compressed on the pty (a terminal elsewhere, over ssh), smaller
@@ -41,9 +42,11 @@ export const whole = (s: string) => `\x1b[?2026h${s}\x1b[?2026l`
 // second's tick of the progress bar is one); a terminal that repaints
 // part-way through blanks the rows still to come, the pictures' among them,
 // and a video stutters. Everything else is stdout's own.
-export function syncedStdout(stdout: NodeJS.WriteStream): NodeJS.WriteStream {
-  const write = (chunk: unknown, ...rest: unknown[]) =>
-    (stdout.write as (...a: unknown[]) => boolean)(typeof chunk === 'string' && chunk ? whole(chunk) : chunk, ...rest)
+export function syncedStdout(stdout: NodeJS.WriteStream, trace: Trace = defaultTrace): NodeJS.WriteStream {
+  const write = (chunk: unknown, ...rest: unknown[]) => {
+    if (typeof chunk === 'string') trace('write', { bytes: chunk.length })
+    return (stdout.write as (...a: unknown[]) => boolean)(typeof chunk === 'string' && chunk ? whole(chunk) : chunk, ...rest)
+  }
   return new Proxy(stdout, {
     get(target, key) {
       if (key === 'write') return write

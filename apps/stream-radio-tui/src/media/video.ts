@@ -4,6 +4,7 @@ import type { Readable } from 'node:stream'
 import type { Spawn } from './mpv-child'
 import type { Cell } from '../gfx/probe'
 import type { VideoLimits } from '../gfx/screen'
+import { trace as defaultTrace, type Trace } from '../trace'
 
 // Video for the art panel: an mpv of the TUI's own decodes the playing thing's
 // picture, small, while the player plays its sound. It writes raw RGB frames at
@@ -183,8 +184,8 @@ const BEHIND_SHOW_MS = 1000
 // clock stands still and so does the picture. A jump, or a decode too far
 // behind, starts a new decode at the position. A decode that ends without a
 // frame calls onFail and the loop stops. Returns the stop.
-export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(frame: Buffer): void; fps: number; onFail(): void; timers?: Timers; now?: () => number }): () => void {
-  const { open, clock, show, fps, onFail, timers = realTimers, now: ms = () => performance.now() } = o
+export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(frame: Buffer): void; fps: number; onFail(): void; timers?: Timers; now?: () => number; trace?: Trace }): () => void {
+  const { open, clock, show, fps, onFail, timers = realTimers, now: ms = () => performance.now(), trace = defaultTrace } = o
   let dec: Decoder | undefined
   let start = 0
   let read = 0 // frames read from this decode
@@ -201,6 +202,7 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     read = 0
     openedAt = ms()
     shownAt = openedAt
+    trace('open', { start, lead })
     const mine = dec
     mine.onReady?.(() => {
       if (dec === mine) safely(pump)
@@ -233,7 +235,10 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     while (read <= want) {
       const frame = dec.read()
       if (!frame) break
-      if (read === 0) lead = Math.min(LEAD_BOUNDS_S[1], Math.max(LEAD_BOUNDS_S[0], (ms() - openedAt) / 1000 + LEAD_MARGIN_S))
+      if (read === 0) {
+        lead = Math.min(LEAD_BOUNDS_S[1], Math.max(LEAD_BOUNDS_S[0], (ms() - openedAt) / 1000 + LEAD_MARGIN_S))
+        trace('first', { tookMs: Math.round(ms() - openedAt) })
+      }
       read++
       last = frame
     }
@@ -241,6 +246,8 @@ export function runVideo(o: { open(start: number): Decoder; clock: Clock; show(f
     if (last && (read - 1 >= want || ms() - shownAt >= BEHIND_SHOW_MS)) {
       shownAt = ms()
       show(last)
+      // late: how far past its planned moment (TICK_AFTER_DUE after due) it was shown
+      trace('frame', { idx: read - 1, pos: now.seconds, start, fps, lateMs: Math.round(((now.seconds - start) * fps - (read - 1) - TICK_AFTER_DUE) * (1000 / fps) * 10) / 10 })
     } else if (!last && dec.failed) {
       stop()
       onFail()

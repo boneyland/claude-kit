@@ -8,6 +8,7 @@ import type { Graphics } from '../gfx/screen'
 import { fitArt, youtubeId } from '../media/art'
 import { decodeSize, openDecoder, runVideo, type Clock, type Decoder, type VideoJob } from '../media/video'
 import { useHeld, useIsSettling } from './hooks'
+import { trace } from '../trace'
 
 // What the playing thing's picture is, for the art panel: none (a song, a
 // radio stream: the art shows), or a video and its shape (width / height).
@@ -113,6 +114,7 @@ export function usePlayerClock(h: Host, isPaused: boolean, isOn: boolean): Clock
           const at = (sent + performance.now()) / 2
           const s = state.current
           const was = s && { seconds: s.isPaused ? s.seconds : s.seconds + (at - s.at) / 1000, epoch: s.epoch }
+          trace('clock', { answer: reply.data, diffMs: was ? Math.round((reply.data - was.seconds) * 10000) / 10 : null })
           state.current = { ...heard(was, reply.data), at, isPaused: paused.current }
         })
         .catch(() => undefined)
