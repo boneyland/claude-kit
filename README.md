@@ -144,3 +144,5 @@ Check a plugin before publishing: `claude plugin validate plugins/<name>`, and t
 ## License
 
 MIT
+
+A pre-commit hook does these checks for you when a JSON file is staged: each staged JSON file parses, the catalog's versions match each `plugin.json`, and the catalog and changed plugins validate. Turn it on once per clone with `git config core.hooksPath .githooks`.

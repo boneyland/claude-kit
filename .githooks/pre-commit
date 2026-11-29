@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Checks staged JSON before it is committed, as the plugins CI job does after a
+# push: a broken marketplace.json on GitHub breaks every plugin's update.
+# Turned on once per clone with: git config core.hooksPath .githooks
+# Skipped for one commit with: git commit --no-verify
+set -u
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.json')
+[ -z "$staged" ] && exit 0
+
+failed=0
+
+# 1. Each staged JSON file parses, as staged (not as it sits in the working tree).
+while IFS= read -r f; do
+  if ! git show ":$f" | node -e '
+    let s = ""; process.stdin.on("data", d => (s += d)).on("end", () => {
+      try { JSON.parse(s) } catch (e) { console.error(`${process.argv[1]}: ${e.message}`); process.exit(1) }
+    })' "$f"; then
+    failed=1
+  fi
+done <<< "$staged"
+if [ "$failed" = 1 ]; then
+  echo "pre-commit: fix the JSON above before committing." >&2
+  exit 1
+fi
+
+# The rest only matters when a plugin manifest or the catalog changed.
+echo "$staged" | grep -qE '(^|/)\.claude-plugin/' || exit 0
+
+# 2. Each catalog version matches its plugin.json (the same check as CI).
+if ! node -e '
+  const fs = require("fs")
+  const m = JSON.parse(fs.readFileSync(".claude-plugin/marketplace.json", "utf8"))
+  let bad = 0
+  for (const p of m.plugins) {
+    const v = JSON.parse(fs.readFileSync(p.source + "/.claude-plugin/plugin.json", "utf8")).version
+    if (v !== p.version) { console.error(`${p.name}: catalog ${p.version}, plugin.json ${v}`); bad++ }
+  }
+  process.exit(bad ? 1 : 0)
+'; then
+  echo "pre-commit: make the catalog and plugin.json versions match." >&2
+  exit 1
+fi
+
+# 3. The catalog and each changed plugin validate, as CI does.
+if ! command -v claude > /dev/null; then
+  echo "pre-commit: claude is not on PATH; skipped claude plugin validate (CI still runs it)." >&2
+  exit 0
+fi
+dirs=". $(echo "$staged" | sed -nE 's#^(plugins/[^/]+)/.*#\1#p' | sort -u | tr '\n' ' ')"
+for d in $dirs; do
+  out=$(claude plugin validate "$d" 2>&1) || { echo "$out" >&2; echo "pre-commit: claude plugin validate $d failed." >&2; exit 1; }
+done
+exit 0
