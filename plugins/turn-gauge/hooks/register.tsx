@@ -506,6 +506,8 @@ const refresh = async ($: EngineInterface, isAgent = false) => {
 
 // Built by notifier/build.sh (macOS): posts the warning under Claude's icon.
 const NOTIFIER = 'notifier/Turn Gauge.app/Contents/MacOS/turn-gauge-notifier'
+// The notify-send notification's icon.
+const ICON = '.claude-plugin/icon.png'
 // The desktop app's id for a local Code session, as its claude:// links take it.
 const HOST_SESSION = /^local_[A-Za-z0-9-]{1,64}$/
 
@@ -527,11 +529,6 @@ const desktopSession = async ($: EngineInterface) => {
   return { id, title: typeof title === 'string' && title.trim() !== '' ? title.trim() : null }
 }
 
-// The notifier's system notification, titled with the project and the session, which
-// opens this session when clicked. Without the notifier (not built, not macOS, or
-// notifications not allowed), Claude Code's own notification, which also reaches
-// the phone over Remote Control; it is skipped while the person is at this session,
-// and then a toast says it instead.
 // The cache countdown's timer. The band shows whole minutes, so it wakes only at the
 // next minute the countdown changes; the cache notifications and the expiry fall on
 // those minutes too. Nothing counting, no wake.
@@ -571,6 +568,12 @@ const notifyIfDue = async ($: EngineInterface, left: number) => {
   await notifyCacheExpiry($, Math.ceil(left / 60))
 }
 
+// The notifier's system notification, titled with the project and the session, which
+// opens this session when clicked. Without the notifier (not built, not macOS, or
+// notifications not allowed), Claude Code's own notification, which also reaches
+// the phone over Remote Control. That one is skipped whenever the terminal counts as
+// active, which a focused window does however long it sat idle, so then (and when it
+// is off or has nowhere to go) notify-send posts it on Linux; failing that, a toast.
 const notifyCacheExpiry = async ($: EngineInterface, minutes: number) => {
   const project = (await $.session.cwd()).split('/').filter(Boolean).pop() ?? 'session'
   const cost = resumeCost(spendInputs(await read($, spend)))
@@ -604,7 +607,11 @@ const notifyCacheExpiry = async ($: EngineInterface, minutes: number) => {
     sent.isError !== true &&
     (sent.result.pushSent === true || sent.result.localSent === true)
 
-  if (!isDelivered) $.ui.toast(`⏳ ${text}`, { timeoutMs: 30000 })
+  if (isDelivered) return
+
+  const argv = ['notify-send', '--app-name=Claude Code', `--icon=${$.plugin.root}/${ICON}`, project, message]
+  const posted = await $.process.run(argv, { timeoutMs: 10_000 }).catch(() => null)
+  if (posted?.exitCode !== 0) $.ui.toast(`⏳ ${text}`, { timeoutMs: 30000 })
 }
 
 // One response's usage: priced for calibration; on the main loop, the context it

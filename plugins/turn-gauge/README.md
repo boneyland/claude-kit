@@ -22,11 +22,11 @@ The warning is posted by a small helper app, built once on your Mac (needs Xcode
 plugins/turn-gauge/notifier/build.sh
 ```
 
-It builds `notifier/Turn Gauge.app` next to the script; on its first notification macOS asks whether to allow notifications from "Turn Gauge". Build it in the folder the mod is loaded from, or copy the built app there. Without the helper (or on another OS) the mod falls back to Claude Code's own notification, which also reaches your phone over Remote Control but has no title or click-through; when you are already at the session that one is skipped and a toast says it instead.
+It builds `notifier/Turn Gauge.app` next to the script; on its first notification macOS asks whether to allow notifications from "Turn Gauge". Build it in the folder the mod is loaded from, or copy the built app there. Without the helper (or on another OS) the mod falls back to Claude Code's own notification, which also reaches your phone over Remote Control but has no title or click-through. Claude Code skips that one whenever the terminal counts as active (a focused window, however long it sat idle); then, on Linux, `notify-send` posts it, and failing that a toast says it.
 
 ## What it runs, reads and sends
 
-- **Programs**: on macOS, if you built it, `notifier/Turn Gauge.app` posts the cache notification.
+- **Programs**: on macOS, if you built it, `notifier/Turn Gauge.app` posts the cache notification; on Linux, `notify-send` when Claude Code's own notification was skipped.
 - **Network**: none. Nothing leaves your machine. Without the notifier it falls back to Claude Code's own `PushNotification`, which Remote Control may forward to your phone.
 - **Files**: in the desktop app on macOS, the session's title from Claude's own session record (`~/Library/Application Support/Claude/claude-code-sessions/<account>/<organization>/<session>.json`), for the notification's title. Its own state (spend history, the learned weekly pace, dismissed warnings) stays in the plugin's store (`$.store`) on this machine.
 - **Environment**: `CLAUDE_CODE_HOST_SESSION_ID`, to know it runs in the desktop app and which session, and to name the band's saved figures for that session in its store; `CLAUDE_CODE_ACCOUNT_UUID` and `CLAUDE_CODE_ORGANIZATION_UUID`, only to build the path of that session record above; `HOME`. None of them leaves your machine.

@@ -57,7 +57,7 @@ Claude Code caches the conversation for an hour after each answer. While the cac
 With 10 and then 5 minutes left, while idle, you get a system notification: `Prompt cache expires in 5 min; then the next message costs ≈ $1.84`. The cost is only included when it is $0.10 or more. Nothing fires while a turn runs.
 
 - **On macOS with the notifier built** (`notifier/build.sh`, see the README): the notification has Claude's icon and the title `<project> — <session title>`. In the desktop app, clicking it opens the session.
-- **Otherwise:** Claude Code's own notification, which also reaches your phone over Remote Control. If you're already at the session it is skipped and a toast says the same thing.
+- **Otherwise:** Claude Code's own notification, which also reaches your phone over Remote Control. Claude Code skips it while the terminal counts as active, which a focused window does however long it sat idle; then, on Linux, `notify-send` posts it instead, and where that fails too a toast says the same thing.
 
 ## Spend warnings
 
