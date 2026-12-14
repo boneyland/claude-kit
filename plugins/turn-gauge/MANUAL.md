@@ -197,7 +197,7 @@ The overhead row carries a **`compact, keep N`** button. It compacts the convers
 - *Turns kept when compacting* (`keepTurns`): 1–20, default 3.
 - *Overhead payback turns* (`maxPaybackTurns`): 1–50, default 5. The overhead row offers a new session or `/compact` only when it pays back within this many turns, and shows only when one of them does.
 - *Warm-up turns* (`warmupTurns`): 1–3, default 2. How many turns at the start of a fresh session are measured as re-reading; see [Payback](#payback).
-- *Terminal icons* (`terminalIcons`): `emoji`, the default, or `glyphs`. Emoji draw in their own colors, so the cache icon doesn't turn amber or red (its countdown still does), and each takes two columns. Glyphs follow the band's colors but need a font that has them.
+- *Terminal icons* (`terminalIcons`): `auto`, the default, `pixels`, `emoji` or `glyphs`. `auto` draws the icons and the context bar as pixels, the same shapes as the desktop's, where the terminal shows images (kitty, Ghostty, or with `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`), and as emoji elsewhere; `pixels` always tries, and a terminal that can't show them draws the emoji in their place. Emoji draw in their own colors, so the cache icon doesn't turn amber or red (its countdown still does), and each takes two columns. Glyphs follow the band's colors but need a font that has them.
 - *Band background* (`background`): a color behind the band to set it apart from the terminal. Takes hex (`#1e2430` or `#abc`), a color name (`blue`), or a theme key (see [Band background colors](#band-background-colors)). Empty, the default, keeps the terminal's background; anything else is ignored. If the band doesn't change right away, run `/reload-plugins`.
 
 ## Band background colors

@@ -1,6 +1,6 @@
 {
   "name": "turn-gauge",
-  "version": "0.23.2",
+  "version": "0.24.0",
   "icon": "./.claude-plugin/icon.png",
   "description": "Band above the prompt: turn number, output speed, turn and session cost, prompt cache countdown, model, effort, context fill, cache hit rate and token counts, plan-limit pace projection; warns on running out before a reset, cache misses and output-heavy turns; notifies before the cache expires.",
   "author": {
@@ -48,12 +48,14 @@
     "terminalIcons": {
       "type": "string",
       "title": "Terminal icons",
-      "description": "How the band's icons draw in the terminal: emoji (⚡ 💰 ⏳), or glyphs (⚡ $ ⧗) colored like the band. The desktop app draws its own icons either way.",
+      "description": "How the band's icons and context bar draw in the terminal: auto draws them as pixels where the terminal shows images (kitty, Ghostty) and as emoji elsewhere; pixels always; emoji (⚡ 💰 ⏳); or glyphs (⚡ $ ⧗) colored like the band. The desktop app draws its own icons either way.",
       "options": [
+        "auto",
+        "pixels",
         "emoji",
         "glyphs"
       ],
-      "default": "emoji"
+      "default": "auto"
     }
   }
 }

@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionCompactResult, SessionMessage, Timer, TurnUsage } from 'claude-code'
 
 import type { AgentSpend, Cache, Limit, Pace, Spend, Stats, Tokens } from '../types'
+import * as Px from './raster'
 import {
   baselineFromBreakdown,
   cacheMissWarning,
@@ -761,7 +762,48 @@ export const bandBackground = (value: unknown) => {
   return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) || /^[a-z][a-z0-9]{1,31}$/i.test(v) ? v : undefined
 }
 
-// The terminal draws no images: its icons are emoji, or glyphs colored like the band.
+// Where the terminal shows images (kitty, Ghostty) its icons and context bar are
+// pixels, drawn from the same shapes as the desktop's SVG; elsewhere its icons are
+// emoji, or glyphs colored like the band.
+type TerminalIcons = 'auto' | 'pixels' | 'emoji' | 'glyphs'
+const terminalIconsOf = (value: unknown): TerminalIcons =>
+  value === 'pixels' || value === 'emoji' || value === 'glyphs' ? value : 'auto'
+
+// Whether this terminal shows images: kitty and Ghostty do, or Claude Code was told to send them.
+const detectPixels = async ($: EngineInterface): Promise<boolean> => {
+  if ((await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')) === '1') return true
+  if (await $.env.get('KITTY_WINDOW_ID')) return true
+  const term = (await $.env.get('TERM')) ?? ''
+  const program = ((await $.env.get('TERM_PROGRAM')) ?? '').toLowerCase()
+  return /kitty|ghostty/.test(term) || program === 'ghostty'
+}
+
+// One cell's size in pixels, as the terminal last said it; a common size where it said none.
+const cellPixelsOf = async ($: EngineInterface): Promise<{ width: number; height: number }> => {
+  const got = (await ($.state.get as (ref: unknown) => Promise<{ value?: unknown }>)({ plugin: 'engine', key: 'cellPixels' }).catch(() => null))?.value as
+    | { width?: unknown; height?: unknown }
+    | undefined
+  const w = Number(got?.width)
+  const h = Number(got?.height)
+  return w >= 4 && w <= 64 && h >= 8 && h <= 128 ? { width: Math.round(w), height: Math.round(h) } : { width: 10, height: 20 }
+}
+
+// Pictures drawn so far, by what they show and their size: the band redraws every second.
+const pictures = new Map<string, string>()
+const picture = (key: string, draw: () => Uint8Array): string => {
+  let b64 = pictures.get(key)
+  if (b64 === undefined) {
+    // toBase64 is the runtime's (ES2026); the bundled lib doesn't declare it yet.
+    b64 = (draw() as Uint8Array & { toBase64(): string }).toBase64()
+    if (pictures.size >= 64) pictures.delete(pictures.keys().next().value!)
+    pictures.set(key, b64)
+  }
+  return b64
+}
+
+// Cells a pixel icon takes: about square in a cell twice as tall as it is wide.
+const PIXEL_ICON_CELLS = 2
+
 const TERMINAL_ICONS = {
   emoji: { speed: '⚡', cost: '💰', cache: '⏳' },
   glyphs: { speed: '⚡\uFE0E', cost: '$', cache: '⧗' },
@@ -792,7 +834,10 @@ export const register: Register = (on, options) => {
   const warmupTurns = Math.min(3, Math.max(1, Math.round(Number(options.warmupTurns ?? 2)) || 2))
   const maxPaybackTurns = Math.min(50, Math.max(1, Math.round(Number(options.maxPaybackTurns ?? MAX_PAYBACK_TURNS)) || MAX_PAYBACK_TURNS))
   const background = bandBackground(options.background)
-  const glyphs = TERMINAL_ICONS[options.terminalIcons === 'glyphs' ? 'glyphs' : 'emoji']
+  const terminalIcons = terminalIconsOf(options.terminalIcons)
+  // Asked once a session: the terminal does not change under it.
+  let canDrawPixels: Promise<boolean> | null = null
+  const glyphs = TERMINAL_ICONS[terminalIcons === 'glyphs' ? 'glyphs' : 'emoji']
 
   on('session.compact', async ($, e, next) => {
     const isMain = e.agentId === undefined
@@ -1014,6 +1059,12 @@ export const register: Register = (on, options) => {
     // The terminal hands back an Svg too but draws it empty: its icons are text.
     const isTerminal = e.surface === 'terminal'
     const Svg = !isTerminal && 'Svg' in ui ? ui.Svg : null
+    const usesPixels =
+      isTerminal &&
+      'Image' in ui &&
+      (terminalIcons === 'pixels' || (terminalIcons === 'auto' && (await (canDrawPixels ??= detectPixels($).catch(() => false)))))
+    const Image = usesPixels && 'Image' in ui ? ui.Image : null
+    const cell = Image ? await cellPixelsOf($) : null
     const speed = s.speed === null ? '—' : `${s.speed} tok/s`
     const turnCost = s.turnCost === null ? '—' : usd(s.turnCost)
     // The part of the turn's cost its subagents spent; under half a cent it reads <$0.01.
@@ -1083,7 +1134,7 @@ export const register: Register = (on, options) => {
     // that fits, then drawn. `tier` 0 is the fullest.
     type Part =
       | { kind: 'text'; text: string; bold?: boolean; dim?: boolean; color?: string }
-      | { kind: 'icon'; svg: string; alt: string; glyph: string | null; color?: string }
+      | { kind: 'icon'; svg: string; pixels: () => Px.Layer[]; alt: string; glyph: string | null; color?: string }
       | { kind: 'bar'; percent: number }
     type Segment = { key: string; parts: Part[] }
     const T = (text: string, style: Omit<Extract<Part, { kind: 'text' }>, 'kind' | 'text'> = {}): Part => ({ kind: 'text', text, ...style })
@@ -1097,17 +1148,17 @@ export const register: Register = (on, options) => {
         segs.push({
           key: 'speed',
           parts: [
-            { kind: 'icon', svg: SPEED_ICON, alt: 'speed', glyph: glyphs.speed, color: SPEED },
+            { kind: 'icon', svg: SPEED_ICON, pixels: () => Px.speedIcon(SPEED), alt: 'speed', glyph: glyphs.speed, color: SPEED },
             B(tier <= 1 || s.speed === null ? speed : `${s.speed}/s`),
           ],
         })
       }
-      const cost: Part[] = [{ kind: 'icon', svg: MONEY_ICON, alt: 'cost', glyph: glyphs.cost, color: MONEY }, B(turnCost, MONEY)]
+      const cost: Part[] = [{ kind: 'icon', svg: MONEY_ICON, pixels: () => Px.moneyIcon(MONEY), alt: 'cost', glyph: glyphs.cost, color: MONEY }, B(turnCost, MONEY)]
       if (tier <= 1 && agentsCost !== null) cost.push(D(`(agents ${agentsCost < 0.005 ? '<$0.01' : usd(agentsCost)})`))
       if (perTurn !== null) cost.push(D(tier <= 1 ? '· med' : '·'), B(usd(perTurn.median)), D(tier <= 1 ? '· avg' : '/'), B(usd(perTurn.mean)))
       if (tier <= 2) cost.push(D('|'), B(usd(s.total)))
       segs.push({ key: 'cost', parts: cost })
-      const cachePart: Part[] = [{ kind: 'icon', svg: cacheIcon(cacheColor), alt: 'cache', glyph: glyphs.cache, color: cacheColor }, B(cacheText, level ?? undefined)]
+      const cachePart: Part[] = [{ kind: 'icon', svg: cacheIcon(cacheColor), pixels: () => Px.cacheIcon(cacheColor), alt: 'cache', glyph: glyphs.cache, color: cacheColor }, B(cacheText, level ?? undefined)]
       if (rate !== null && tier <= 2) cachePart.push(D('·'), B(`${Math.round(rate * 100)}%`, rateColor))
       segs.push({ key: 'cache', parts: cachePart })
       if (tier <= 1 && tk.input + tk.output > 0) {
@@ -1133,7 +1184,7 @@ export const register: Register = (on, options) => {
       segs.push({
         key: 'context',
         parts: [
-          { kind: 'icon', svg: contextIcon(s.context), alt: 'context', glyph: null },
+          { kind: 'icon', svg: contextIcon(s.context), pixels: () => Px.contextIcon(s.context, CONTEXT, MUTED), alt: 'context', glyph: null },
           ...(tier <= 1 ? [{ kind: 'bar', percent: s.context } as const] : []),
           B(`${s.context}%`),
         ],
@@ -1153,8 +1204,9 @@ export const register: Register = (on, options) => {
         : p.kind === 'bar'
           ? Svg ? 80 / DESKTOP_CELL_PX : BAR_CELLS
           : Svg ? iconSize(tier) / DESKTOP_CELL_PX
+          : Image ? PIXEL_ICON_CELLS
           : p.glyph === null ? 0
-          : options.terminalIcons === 'glyphs' ? 1 : 2
+          : terminalIcons === 'glyphs' ? 1 : 2
     const rowWidth = (tier: number) => {
       const segs = segmentsFor(tier)
       const inner = segs.map(seg => {
@@ -1178,6 +1230,20 @@ export const register: Register = (on, options) => {
       ) : p.kind === 'bar' ? (
         Svg ? (
           <Svg key="context-bar" source={contextBar(p.percent)} alt={`context ${p.percent}%`} width={80} height={6} />
+        ) : Image && cell ? (
+          <Image
+            key="context-bar"
+            source={{
+              rgba: picture(`bar:${p.percent}:${cell.width}x${cell.height}`, () =>
+                Px.barPixels(p.percent, contextColor(p.percent), MUTED, BAR_CELLS * cell.width, cell.height),
+              ),
+              width: BAR_CELLS * cell.width,
+              height: cell.height,
+            }}
+            columns={BAR_CELLS}
+            rows={1}
+            alt={terminalContextBar(p.percent).filled + terminalContextBar(p.percent).empty}
+          />
         ) : (
           <Box key="context-bar" flexDirection="row" flexShrink={0}>
             <Text color={terminalContextBar(p.percent).color}>{terminalContextBar(p.percent).filled}</Text>
@@ -1186,6 +1252,20 @@ export const register: Register = (on, options) => {
         )
       ) : Svg ? (
         <Svg key={String(i)} source={p.svg} alt={p.alt} width={icon} height={icon} />
+      ) : Image && cell ? (
+        <Image
+          key={`icon-${p.alt}`}
+          source={{
+            rgba: picture(`${p.alt}:${p.alt === 'context' ? s.context : (p.color ?? '')}:${cell.width}x${cell.height}`, () =>
+              Px.iconPixels(p.pixels(), PIXEL_ICON_CELLS * cell.width, cell.height),
+            ),
+            width: PIXEL_ICON_CELLS * cell.width,
+            height: cell.height,
+          }}
+          columns={PIXEL_ICON_CELLS}
+          rows={1}
+          alt={p.glyph ?? ' '}
+        />
       ) : p.glyph !== null ? (
         <Text key={String(i)} color={p.color}>{p.glyph}</Text>
       ) : null
