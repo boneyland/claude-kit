@@ -1462,15 +1462,20 @@ export const register: Register = (on, options) => {
 
       // In Hebrew the column hugs the right edge: section heads and buttons right-aligned.
       const align = isRtl() ? 'flex-end' : undefined
-      // Each card leaves room beside it for its Open button, so the cards line up
-      // whether or not a row has one, and the grid's height math stays per card.
-      const cardW = Math.max(160, W - VIEW_W)
+      // While any shown card has an Open button, every card leaves room beside it
+      // for one, so the cards line up whether or not a row has one. With none (the
+      // demo, or tasks the engine has dropped) the cards take the whole width.
+      const shownCards = [...running, ...(p.isDoneCollapsed ? [] : finished)]
+      const hasViewColumn = shownCards.some(canView)
+      const cardW = hasViewColumn ? Math.max(160, W - VIEW_W) : W
       const card = (a: AgentRun, state: string) => (
         <Box key={a.id} flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center">
           <Svg source={agentSvg(cardW, a, at)} alt={`${a.description}: ${modelName(a.model)}, ${state}${stepsOf(a) ? `, ${stepsOf(a)}` : ''}`} width={cardW} height={agentHeight(a)} />
-          <Box width={VIEW_W} justifyContent="center" flexDirection="row">
-            {canView(a) ? viewButton(a) : null}
-          </Box>
+          {hasViewColumn && (
+            <Box width={VIEW_W} justifyContent="center" flexDirection="row">
+              {canView(a) ? viewButton(a) : null}
+            </Box>
+          )}
         </Box>
       )
       if (p.isCompact) {

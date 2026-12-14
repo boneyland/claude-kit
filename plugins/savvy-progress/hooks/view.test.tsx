@@ -52,3 +52,25 @@ test('a refused view says why in a toast', async ($, on) => {
   expect(toasts).toEqual(['Transcript not available: no agent holds the id'])
   await ui.unmount()
 })
+
+// The cards keep a column beside them for Open buttons only while some card has
+// one; with none (the demo, or tasks the engine dropped) they use the whole width.
+for (const held of [[], ['a1']]) {
+  test(`desktop: with ${held.length ? 'an Open button' : 'no Open button'}, the cards are ${held.length ? 'narrower than' : 'as wide as'} the header`, async ($, on) => {
+    mock.clock(on, { now: 1_000_000 })
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+    let n = 0
+    on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: `a${++n}` }))
+    on('agent.list', () => ({ value: held.map(id => ({ id, description: 'w', type: 'general-purpose', status: 'running' })) as never }))
+    await spawn($, 't1', 'First work')
+    await spawn($, 't2', 'Second work')
+
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: 'savvy-agents', props: pane })
+    const svgs = await ui.findAll({ type: 'Svg' })
+    const headerW = svgs.find(s => String(s.props.source).includes('class="tile"'))!.props.width as number
+    const cards = svgs.filter(s => /First work|Second work/.test(String(s.props.source)))
+    expect(cards).toHaveLength(2)
+    for (const c of cards) expect(c.props.width).toBe(held.length ? headerW - 88 : headerW)
+    await ui.unmount()
+  })
+}
