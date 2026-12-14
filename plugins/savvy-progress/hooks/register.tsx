@@ -883,6 +883,14 @@ const headerHeight = (title: string): number => (title ? 72 : 44)
 // The task's own progress when the worker reports steps; a finished run is full.
 const ctxOf = (a: AgentRun): number => (a.contextMax ? Math.min(100, Math.round((a.contextTokens / a.contextMax) * 100)) : 0)
 
+// The worker's own step report, `3/5 · writing tests`; '' when it reports none.
+const stepsOf = (a: AgentRun): string => (a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' · ' + a.stepNote : ''}` : '')
+
+// A desktop card: name, tier and model, then the step report on a line of its
+// own when the worker sends one (beside the stats it had no room and was
+// dropped), then the stats.
+const agentHeight = (a: AgentRun): number => (stepsOf(a) ? 80 : 66)
+
 const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const s = tr()
   const tier = tierOf(a.type)
@@ -892,20 +900,19 @@ const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const meta = [runModel(a)]
   if (a.round > 1) meta.push(`${s.round} ${a.round}`)
   if (a.status === 'failed') meta.push(s.failed)
-  const barW = textW
   const stats = `${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)}  ≈${fmtCost(a.costUsd)}  ${fmtTime(elapsed(a, at))}`
-  const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' · ' + a.stepNote : ''}` : ''
-  const stepsW = Math.max(0, barW - textWidth(stats, 11) - 12)
+  const steps = stepsOf(a)
+  const H = agentHeight(a)
   return svg(
     W,
-    66,
+    H,
     `${rowCrab(W, 0, 14, costumeOf(a.type), false, a.status === 'running')}
 <text class="t" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(a.description || a.type, 13, textW))}</text>
 <text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(meta.join('  ·  '))}</tspan></text>
-${steps && stepsW > 30 ? `<text class="t" ${startText(W, 42, 49)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(steps, 11, stepsW))}</text>` : ''}
-<text class="s" ${endText(W, 42 + barW, 49, true)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${stats}</text>
+${steps ? `<text ${startText(W, 42, 49)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums" fill="${color}">${xml(fitText(steps, 11, textW))}</text>` : ''}
+<text class="s" ${endText(W, 42 + textW, steps ? 64 : 49, true)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${stats}</text>
 ${statusMark(mx(W, W - 8), 16, a.status, color)}
-<line class="ln" x1="0" y1="65.5" x2="${W}" y2="65.5"/>`,
+<line class="ln" x1="0" y1="${H - 0.5}" x2="${W}" y2="${H - 0.5}"/>`,
   )
 }
 
@@ -1460,7 +1467,7 @@ export const register: Register = (on, options) => {
       const cardW = Math.max(160, W - VIEW_W)
       const card = (a: AgentRun, state: string) => (
         <Box key={a.id} flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center">
-          <Svg source={agentSvg(cardW, a, at)} alt={`${a.description}: ${modelName(a.model)}, ${state}`} width={cardW} height={66} />
+          <Svg source={agentSvg(cardW, a, at)} alt={`${a.description}: ${modelName(a.model)}, ${state}${stepsOf(a) ? `, ${stepsOf(a)}` : ''}`} width={cardW} height={agentHeight(a)} />
           <Box width={VIEW_W} justifyContent="center" flexDirection="row">
             {canView(a) ? viewButton(a) : null}
           </Box>
@@ -1476,7 +1483,7 @@ export const register: Register = (on, options) => {
       }
       const shownDone = p.isDoneCollapsed ? 0 : finished.length
       const lines = 1 + (isEmpty ? 1 : 0) + (running.length > 0 ? 1 : 0) + (finished.length > 0 ? 1 : 0) + (planned.length > 0 ? 1 : 0)
-      const gridH = headerHeight(title) + lines * LINE_H + (running.length + shownDone) * 66 + planned.length * 46
+      const gridH = headerHeight(title) + lines * LINE_H + [...running, ...finished.slice(0, shownDone)].reduce((h, a) => h + agentHeight(a), 0) + planned.length * 46
       return (
         <Box flexDirection="column">
           {/* The grid sizes the pane; the content is placed over it, as an
