@@ -524,6 +524,9 @@ const GRID_STEP = 16
 const LINE_H = 24
 // The column beside each desktop agent card that holds its Open button.
 const VIEW_W = 88
+// Pixels a desktop cell is taken to be when sizing the panel's drawings: a little
+// more than the Code tab's code font advances, so the surface only ever scales down.
+const CELL_PX = 9
 // The engine refuses an Svg taller than 4096px, so a long grid is stacked from
 // tiles of at most this height; a multiple of GRID_STEP keeps the dots aligned.
 const GRID_TILE = 4096
@@ -1453,7 +1456,12 @@ export const register: Register = (on, options) => {
     // VS Code draws Svg too; the terminal's table carries one that draws nothing.
     if (e.surface !== 'terminal' && 'Svg' in ui) {
       const { Svg } = ui
-      const W = Math.max(240, Math.min(900, (e.props.bodyColumns || 40) * 8 - 8))
+      // The desktop says how many cells of its code font fit across, not how many
+      // pixels, and that font's advance varies (about 8.6px in the Code tab). Each
+      // drawing is made a little wider than the pane can be and given no size of
+      // its own, so the surface scales it down to the slot: it fills the width and
+      // never runs past it.
+      const W = Math.max(240, Math.min(1000, (e.props.bodyColumns || 40) * CELL_PX))
       const section = (key: string, text: string) => (
         <Text key={key} dimColor>
           {text}
@@ -1470,7 +1478,9 @@ export const register: Register = (on, options) => {
       const cardW = hasViewColumn ? Math.max(160, W - VIEW_W) : W
       const card = (a: AgentRun, state: string) => (
         <Box key={a.id} flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center">
-          <Svg source={agentSvg(cardW, a, at)} alt={`${a.description}: ${modelName(a.model)}, ${state}${stepsOf(a) ? `, ${stepsOf(a)}` : ''}`} width={cardW} height={agentHeight(a)} />
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Svg source={agentSvg(cardW, a, at)} alt={`${a.description}: ${modelName(a.model)}, ${state}${stepsOf(a) ? `, ${stepsOf(a)}` : ''}`} />
+          </Box>
           {hasViewColumn && (
             <Box width={VIEW_W} justifyContent="center" flexDirection="row">
               {canView(a) ? viewButton(a) : null}
@@ -1481,7 +1491,7 @@ export const register: Register = (on, options) => {
       if (p.isCompact) {
         return (
           <Box flexDirection="column" gap={1} alignItems={align}>
-            <Svg source={compactSvg(W, list, planned, t)} alt={`${list.length} ${s.agentsCount}, ${summary}`} width={W} height={32} />
+            <Svg source={compactSvg(W, list, planned, t)} alt={`${list.length} ${s.agentsCount}, ${summary}`} />
             {toggleCompact}
           </Box>
         )
@@ -1494,10 +1504,10 @@ export const register: Register = (on, options) => {
           {/* The grid sizes the pane; the content is placed over it, as an
               absolute Box paints over the siblings before it. */}
           {gridTiles(gridH).map((tileH, i) => (
-            <Svg key={`grid-${i}`} source={gridSvg(W, tileH)} alt="dotted grid" width={W} height={tileH} />
+            <Svg key={`grid-${i}`} source={gridSvg(W, tileH)} alt="dotted grid" />
           ))}
           <Box flexDirection="column" position="absolute" top={0} left={0} right={0} alignItems={align}>
-            <Svg source={headerSvg(W, title, t)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title)} />
+            <Svg source={headerSvg(W, title, t)} alt={title ? `${title}: ${summary}` : summary} />
             {toggleCompact}
             {isEmpty && <Text dimColor>{s.empty}</Text>}
             {running.length > 0 && section('h-run', `${s.running} · ${running.length}`)}
@@ -1507,7 +1517,7 @@ export const register: Register = (on, options) => {
               finished.map(a => card(a, s.isFinished))}
             {planned.length > 0 && section('h-plan', `${s.planned} · ${planned.length}`)}
             {planned.map(pl => (
-              <Svg key={`plan-${pl.n}`} source={plannedSvg(W, pl)} alt={`${pl.n}. ${pl.title}: ${s.isPlanned}`} width={W} height={46} />
+              <Svg key={`plan-${pl.n}`} source={plannedSvg(W, pl)} alt={`${pl.n}. ${pl.title}: ${s.isPlanned}`} />
             ))}
           </Box>
         </Box>

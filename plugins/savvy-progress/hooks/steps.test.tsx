@@ -16,9 +16,11 @@ for (const cols of [40, 60, 112]) {
     const sources = (await ui.findAll({ type: 'Svg' })).map(s => String(s.props.source))
     expect(sources.some(s => s.includes('3/6 · scoring recency'))).toBe(true)
     expect(sources.some(s => s.includes('2/5 · writing tests'))).toBe(true)
-    // A card's drawing is as tall as the Svg element that holds it.
+    // A card's drawing sets no size of its own: the surface fits it to the slot,
+    // keeping the markup's proportions, so the step line is never cut off.
     for (const s of (await ui.findAll({ type: 'Svg' })).filter(s => String(s.props.source).includes('scoring recency'))) {
-      expect(String(s.props.source)).toContain(`height="${s.props.height}"`)
+      expect(s.props.width).toBe(undefined)
+      expect(s.props.height).toBe(undefined)
     }
     await ui.unmount()
   })

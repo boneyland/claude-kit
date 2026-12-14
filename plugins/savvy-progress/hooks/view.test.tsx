@@ -67,10 +67,11 @@ for (const held of [[], ['a1']]) {
 
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: 'savvy-agents', props: pane })
     const svgs = await ui.findAll({ type: 'Svg' })
-    const headerW = svgs.find(s => String(s.props.source).includes('class="tile"'))!.props.width as number
+    const widthOf = (s: { props: { source?: unknown } }) => Number(/width="([\d.]+)"/.exec(String(s.props.source))![1])
+    const headerW = widthOf(svgs.find(s => String(s.props.source).includes('class="tile"'))!)
     const cards = svgs.filter(s => /First work|Second work/.test(String(s.props.source)))
     expect(cards).toHaveLength(2)
-    for (const c of cards) expect(c.props.width).toBe(held.length ? headerW - 88 : headerW)
+    for (const c of cards) expect(widthOf(c)).toBe(held.length ? headerW - 88 : headerW)
     await ui.unmount()
   })
 }
