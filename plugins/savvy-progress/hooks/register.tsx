@@ -868,20 +868,20 @@ const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>): stri
   const s = tr()
   const gap = 6
   const tw = (W - gap * 2) / 3
-  const top = title ? 28 : 0
+  const top = title ? 30 : 0
   const tile = (i: number, k: string, v: string) =>
-    `<rect class="tile" x="${mx(W, i * (tw + gap), tw)}" y="${top}" width="${tw}" height="40" rx="8"/>
-<text class="s" ${startText(W, i * (tw + gap) + 9, top + 16)} font-family="${FONT}" font-size="11">${k}</text>
-<text class="t" ${startText(W, i * (tw + gap) + 9, top + 33, false)} font-family="${FONT}" font-size="15" font-weight="600" font-variant-numeric="tabular-nums">${v}</text>`
+    `<rect class="tile" x="${mx(W, i * (tw + gap), tw)}" y="${top}" width="${tw}" height="46" rx="8"/>
+<text class="s" ${startText(W, i * (tw + gap) + 9, top + 18)} font-family="${FONT}" font-size="13">${k}</text>
+<text class="t" ${startText(W, i * (tw + gap) + 9, top + 38, false)} font-family="${FONT}" font-size="16.5" font-weight="600" font-variant-numeric="tabular-nums">${v}</text>`
   return svg(
     W,
     headerHeight(title),
-    `${title ? `<text class="t" ${startText(W, 0, 15)} font-family="${FONT}" font-size="14" font-weight="600">${xml(fitText(title, 14, W))}</text>` : ''}
+    `${title ? `<text class="t" ${startText(W, 0, 16)} font-family="${FONT}" font-size="15" font-weight="600">${xml(fitText(title, 15, W))}</text>` : ''}
 ${tile(0, s.cost, '≈' + fmtCost(t.cost))}${tile(1, s.tokens, fmtTokens(t.tokens))}${tile(2, s.time, fmtTime(t.time))}`,
   )
 }
 
-const headerHeight = (title: string): number => (title ? 72 : 44)
+const headerHeight = (title: string): number => (title ? 80 : 50)
 
 // The task's own progress when the worker reports steps; a finished run is full.
 const ctxOf = (a: AgentRun): number => (a.contextMax ? Math.min(100, Math.round((a.contextTokens / a.contextMax) * 100)) : 0)
@@ -892,7 +892,7 @@ const stepsOf = (a: AgentRun): string => (a.stepTotal ? `${a.stepDone ?? 0}/${a.
 // A desktop card: name, tier and model, then the step report on a line of its
 // own when the worker sends one (beside the stats it had no room and was
 // dropped), then the stats.
-const agentHeight = (a: AgentRun): number => (stepsOf(a) ? 80 : 66)
+const agentHeight = (a: AgentRun): number => (stepsOf(a) ? 90 : 74)
 
 const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const s = tr()
@@ -909,15 +909,17 @@ const agentSvg = (W: number, a: AgentRun, at: number): string => {
   return svg(
     W,
     H,
-    `${rowCrab(W, 0, 14, costumeOf(a.type), false, a.status === 'running')}
-<text class="t" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(a.description || a.type, 13, textW))}</text>
-<text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(meta.join('  ·  '))}</tspan></text>
-${steps ? `<text ${startText(W, 42, 49)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums" fill="${color}">${xml(fitText(steps, 11, textW))}</text>` : ''}
-<text class="s" ${endText(W, 42 + textW, steps ? 64 : 49, true)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${stats}</text>
-${statusMark(mx(W, W - 8), 16, a.status, color)}
+    `${rowCrab(W, 0, 16, costumeOf(a.type), false, a.status === 'running')}
+<text class="t" ${startText(W, 42, 19)} font-family="${FONT}" font-size="14.5" font-weight="600">${xml(fitText(a.description || a.type, 14.5, textW))}</text>
+<text ${startText(W, 42, 38)} font-family="${FONT}" font-size="13"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(meta.join('  ·  '))}</tspan></text>
+${steps ? `<text ${startText(W, 42, 56)} font-family="${FONT}" font-size="13" font-variant-numeric="tabular-nums" fill="${color}">${xml(fitText(steps, 13, textW))}</text>` : ''}
+<text class="s" ${endText(W, 42 + textW, steps ? 73 : 56, true)} font-family="${FONT}" font-size="13" font-variant-numeric="tabular-nums">${stats}</text>
+${statusMark(mx(W, W - 8), 17, a.status, color)}
 <line class="ln" x1="0" y1="${H - 0.5}" x2="${W}" y2="${H - 0.5}"/>`,
   )
 }
+
+const PLANNED_H = 52
 
 const plannedSvg = (W: number, p: Planned): string => {
   const tier = p.tier in TIER_COLOR ? p.tier : 'other'
@@ -927,12 +929,12 @@ const plannedSvg = (W: number, p: Planned): string => {
   if (p.after.length) meta.push(`${tr().after} ${p.after.join(', ')}`)
   return svg(
     W,
-    46,
-    `${rowCrab(W, 0, 6, tier, true)}
-<text class="s" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(`${p.n}. ${p.title}`, 13, textW))}</text>
-<text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tierWord(tier))}</tspan><tspan class="m">  ${xml(meta.filter(Boolean).join('  ·  '))}</tspan></text>
-${statusMark(mx(W, W - 8), 16, 'planned', color)}
-<line class="ln" x1="0" y1="45.5" x2="${W}" y2="45.5"/>`,
+    PLANNED_H,
+    `${rowCrab(W, 0, 8, tier, true)}
+<text class="s" ${startText(W, 42, 19)} font-family="${FONT}" font-size="14.5" font-weight="600">${xml(fitText(`${p.n}. ${p.title}`, 14.5, textW))}</text>
+<text ${startText(W, 42, 38)} font-family="${FONT}" font-size="13"><tspan fill="${color}">${xml(tierWord(tier))}</tspan><tspan class="m">  ${xml(meta.filter(Boolean).join('  ·  '))}</tspan></text>
+${statusMark(mx(W, W - 8), 17, 'planned', color)}
+<line class="ln" x1="0" y1="${PLANNED_H - 0.5}" x2="${W}" y2="${PLANNED_H - 0.5}"/>`,
   )
 }
 
@@ -1498,7 +1500,7 @@ export const register: Register = (on, options) => {
       }
       const shownDone = p.isDoneCollapsed ? 0 : finished.length
       const lines = 1 + (isEmpty ? 1 : 0) + (running.length > 0 ? 1 : 0) + (finished.length > 0 ? 1 : 0) + (planned.length > 0 ? 1 : 0)
-      const gridH = headerHeight(title) + lines * LINE_H + [...running, ...finished.slice(0, shownDone)].reduce((h, a) => h + agentHeight(a), 0) + planned.length * 46
+      const gridH = headerHeight(title) + lines * LINE_H + [...running, ...finished.slice(0, shownDone)].reduce((h, a) => h + agentHeight(a), 0) + planned.length * PLANNED_H
       return (
         <Box flexDirection="column">
           {/* The grid sizes the pane; the content is placed over it, as an
