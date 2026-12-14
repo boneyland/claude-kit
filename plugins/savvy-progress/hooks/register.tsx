@@ -522,8 +522,8 @@ const totals = (list: AgentRun[], at: number) => {
 const GRID_STEP = 16
 // A Text or Button row on the desktop is about 20px; the grid errs taller.
 const LINE_H = 24
-// The column beside each desktop agent card that holds its Open button.
-const VIEW_W = 88
+// Cells at the end of a desktop agent card that hold its Open button.
+const VIEW_CELLS = 8
 // Pixels a desktop cell is taken to be when sizing the panel's drawings: a little
 // more than the Code tab's code font advances, so the surface only ever scales down.
 const CELL_PX = 9
@@ -894,12 +894,13 @@ const stepsOf = (a: AgentRun): string => (a.stepTotal ? `${a.stepDone ?? 0}/${a.
 // dropped), then the stats.
 const agentHeight = (a: AgentRun): number => (stepsOf(a) ? 90 : 74)
 
-const agentSvg = (W: number, a: AgentRun, at: number): string => {
+// `reserve` leaves that many pixels blank at the row's end, under the Open button.
+const agentSvg = (W: number, a: AgentRun, at: number, reserve = 0): string => {
   const s = tr()
   const tier = tierOf(a.type)
   const color = colorOf(tier)
   const ctx = ctxOf(a)
-  const textW = W - 42 - 22
+  const textW = W - 42 - 22 - reserve
   const meta = [runModel(a)]
   if (a.round > 1) meta.push(`${s.round} ${a.round}`)
   if (a.status === 'failed') meta.push(s.failed)
@@ -914,7 +915,7 @@ const agentSvg = (W: number, a: AgentRun, at: number): string => {
 <text ${startText(W, 42, 38)} font-family="${FONT}" font-size="13"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(meta.join('  ·  '))}</tspan></text>
 ${steps ? `<text ${startText(W, 42, 56)} font-family="${FONT}" font-size="13" font-variant-numeric="tabular-nums" fill="${color}">${xml(fitText(steps, 13, textW))}</text>` : ''}
 <text class="s" ${endText(W, 42 + textW, steps ? 73 : 56, true)} font-family="${FONT}" font-size="13" font-variant-numeric="tabular-nums">${stats}</text>
-${statusMark(mx(W, W - 8), 17, a.status, color)}
+${statusMark(mx(W, W - 8 - reserve), 17, a.status, color)}
 <line class="ln" x1="0" y1="${H - 0.5}" x2="${W}" y2="${H - 0.5}"/>`,
   )
 }
@@ -966,13 +967,16 @@ const STATUS_GLYPH: Record<string, string> = { running: '●', done: '✓', fail
 // Opens the agents pane, or closes it when it is up; true when it ends up open.
 // `/agents-info demo`: made-up agents in every state and tier, and a flow with
 // planned tasks when none runs, to see the panel and band without real work.
-// Their ids start with `demo-`, and no engine agent backs them, so no Open button.
+// Their ids start with `demo-`. No engine agent backs them, but all but one get an
+// Open button, as real agents do, so the demo shows the real layout; pressing one
+// says it is a demo. Agent 5 stands for one the engine has dropped: no button.
 const DEMO = 'demo-'
 const DEMO_FLOW = 'Demo: ship the search page'
 
 const demoRuns = (at: number): AgentRun[] => {
   const run = (n: number, type: string, description: string, model: string, status: AgentRun['status'], agoS: number, tookS: number, ctx: number, cost: number, step?: [number, number, string]): AgentRun => ({
     id: DEMO + n,
+    ...(n === 5 ? {} : { agentId: DEMO + n }),
     type,
     description,
     model,
@@ -1416,13 +1420,17 @@ export const register: Register = (on, options) => {
       .then(xs => new Set(xs.map(x => x.id)))
       .catch(() => null)
     const canView = (a: AgentRun): a is AgentRun & { agentId: string } =>
-      a.agentId !== undefined && (held === null || held.has(a.agentId))
+      a.agentId !== undefined && (a.agentId.startsWith(DEMO) || held === null || held.has(a.agentId))
     const viewButton = (a: AgentRun & { agentId: string }) => (
       <Button
         key={`view-${a.agentId}`}
         label={s.open}
         plain
         onPress={async () => {
+          if (a.agentId.startsWith(DEMO)) {
+            $.ui.toast(`${s.noTranscript}: demo`)
+            return
+          }
           const r = await $.ui.view({ agentId: a.agentId })
           if (r.deny) $.ui.toast(`${s.noTranscript}: ${r.deny}`)
         }}
@@ -1472,20 +1480,21 @@ export const register: Register = (on, options) => {
 
       // In Hebrew the column hugs the right edge: section heads and buttons right-aligned.
       const align = isRtl() ? 'flex-end' : undefined
-      // While any shown card has an Open button, every card leaves room beside it
-      // for one, so the cards line up whether or not a row has one. With none (the
-      // demo, or tasks the engine has dropped) the cards take the whole width.
+      // Every card is the pane's width, as the header is: a drawing with no size of
+      // its own gets no room in a row beside another box. While any shown card has
+      // an Open button, every card leaves the end of its row blank, so they line
+      // up, and the button is laid over that room. The desktop places an absolute
+      // box by `left` alone, in the same cells `bodyColumns` counts, so the button
+      // is set that many cells in. With no button the text runs to the end.
+      const cols = e.props.bodyColumns || 40
       const shownCards = [...running, ...(p.isDoneCollapsed ? [] : finished)]
-      const hasViewColumn = shownCards.some(canView)
-      const cardW = hasViewColumn ? Math.max(160, W - VIEW_W) : W
+      const reserve = shownCards.some(canView) ? VIEW_CELLS * CELL_PX : 0
       const card = (a: AgentRun, state: string) => (
-        <Box key={a.id} flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center">
-          <Box flexGrow={1} flexShrink={1} minWidth={0}>
-            <Svg source={agentSvg(cardW, a, at)} alt={`${a.description}: ${modelName(a.model)}, ${state}${stepsOf(a) ? `, ${stepsOf(a)}` : ''}`} />
-          </Box>
-          {hasViewColumn && (
-            <Box width={VIEW_W} justifyContent="center" flexDirection="row">
-              {canView(a) ? viewButton(a) : null}
+        <Box key={a.id} flexDirection="column">
+          <Svg source={agentSvg(W, a, at, reserve)} alt={`${a.description}: ${modelName(a.model)}, ${state}${stepsOf(a) ? `, ${stepsOf(a)}` : ''}`} />
+          {canView(a) && (
+            <Box position="absolute" top={0} bottom={0} left={isRtl() ? 0 : Math.max(0, cols - VIEW_CELLS)} flexDirection="row" alignItems="center">
+              {viewButton(a)}
             </Box>
           )}
         </Box>

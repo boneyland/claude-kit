@@ -53,10 +53,11 @@ test('a refused view says why in a toast', async ($, on) => {
   await ui.unmount()
 })
 
-// The cards keep a column beside them for Open buttons only while some card has
-// one; with none (the demo, or tasks the engine dropped) they use the whole width.
+// Every card is as wide as the header, with or without an Open button: a drawing
+// with no size beside another box in a row gets no room on the desktop. The button
+// is laid over the end of the card, placed by cells from the left.
 for (const held of [[], ['a1']]) {
-  test(`desktop: with ${held.length ? 'an Open button' : 'no Open button'}, the cards are ${held.length ? 'narrower than' : 'as wide as'} the header`, async ($, on) => {
+  test(`desktop: with ${held.length ? 'an Open button' : 'no Open button'}, the cards are as wide as the header`, async ($, on) => {
     mock.clock(on, { now: 1_000_000 })
     on('ui.open', () => ({ value: { isPlaced: true } }))
     let n = 0
@@ -71,7 +72,11 @@ for (const held of [[], ['a1']]) {
     const headerW = widthOf(svgs.find(s => String(s.props.source).includes('class="tile"'))!)
     const cards = svgs.filter(s => /First work|Second work/.test(String(s.props.source)))
     expect(cards).toHaveLength(2)
-    for (const c of cards) expect(widthOf(c)).toBe(held.length ? headerW - 88 : headerW)
+    for (const c of cards) {
+      expect(widthOf(c)).toBe(headerW)
+      expect(c.props.width).toBe(undefined)
+    }
+    expect((await ui.find({ type: 'Button', key: 'view-a1' })) !== undefined).toBe(held.length > 0)
     await ui.unmount()
   })
 }
