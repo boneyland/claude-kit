@@ -56,9 +56,10 @@ export type TaskMirror = {
   items: TaskItem[]
   /**
    * Which tools keep the list: TaskCreate/TaskUpdate (`task`), TodoWrite (`todo`) or the
-   * desktop app's update_plan (`plan`, never nudged: the app keeps after it itself).
+   * desktop app's update_plan (`plan`, never nudged: the app keeps after it itself), or the
+   * main session's own `step` reports (`step`, never nudged: it reports when it means to).
    */
-  kind: 'task' | 'todo' | 'plan'
+  kind: 'task' | 'todo' | 'plan' | 'step'
   /** Main-session tool calls since the list last changed, counted while a task is open. */
   sinceUpdate: number
 }

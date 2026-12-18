@@ -206,3 +206,36 @@ test('a reported flow wins over the task list', async ($, on) => {
   expect(all).toContain('Ship it')
   expect(all).toContain('Tasks 1/4')
 })
+
+const STEP = 'mcp__savvy-progress__step'
+const step = ($: Engine, input: Record<string, unknown>) => $.tool.call({ tool: STEP, ...input } as never)
+
+test("the main session's step reports draw the bar when it has no task list", async ($, on) => {
+  await session($, on)
+  await step($, { total: 6, done: 1, note: 'writing the move script' })
+  await $.tool.call({ tool: 'Bash', command: 'node move.mjs', description: 'Move the files' } as never)
+  let all = await texts($)
+  expect(all).toContain('writing the move script')
+  expect(all).toContain('Tasks 1/6')
+  expect(all).toContain('· Move the files')
+  // done alone keeps the total; the note moves to the next step.
+  await step($, { done: 2, note: 'running the tests' })
+  all = await texts($)
+  expect(all).toContain('running the tests')
+  expect(all).toContain('Tasks 2/6')
+  await step($, { done: 6, total: 6 })
+  expect(await texts($)).toContain('Done')
+  await $.prompt.submit({ text: 'next thing' } as never)
+  expect((await texts($)).some(t => t === 'Done' || /^Tasks/.test(t))).toBe(false)
+})
+
+test("an open task list wins over the main session's step reports", async ($, on) => {
+  await session($, on)
+  await create($, 'Write the parser', 'Writing the parser')
+  await create($, 'Test the parser')
+  const r = await step($, { total: 6, done: 1, note: 'something else' })
+  expect(String((r as { result?: unknown }).result)).toMatch(/^ignored/)
+  const all = await texts($)
+  expect(all).toContain('Tasks 0/2')
+  expect(all).not.toContain('something else')
+})

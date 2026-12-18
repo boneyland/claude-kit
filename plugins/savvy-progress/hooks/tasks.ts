@@ -136,6 +136,29 @@ const applyPlanCall = (m: TaskMirror, input: Call): TaskMirror => {
   return { ...m, items, sinceUpdate: 0 }
 }
 
+/**
+ * A main-session `step` report as a list: `done` steps completed, the next one in
+ * progress under `note`. Null when Claude Code's own task list is open: that list
+ * is the main session's record, and a report does not overwrite it.
+ */
+export const applyStepCall = (
+  m: TaskMirror,
+  input: { done?: number; total?: number; note?: string },
+): TaskMirror | null => {
+  if (m.kind !== 'step' && isOpen(m)) return null
+  const was = m.kind === 'step' ? m.items : []
+  const wasDone = was.filter(t => t.status === 'completed').length
+  const done = Math.max(0, Math.round(input.done ?? wasDone))
+  const total = Math.min(MAX_ITEMS, Math.max(1, done, Math.round(input.total ?? (was.length || done))))
+  const note = line(input.note)
+  const items = Array.from({ length: total }, (_, i): TaskItem => {
+    const status: TaskStatus = i < done ? 'completed' : i === done ? 'in_progress' : 'pending'
+    const subject = i === done ? note || was[i]?.subject || `#${i + 1}` : was[i]?.subject || `#${i + 1}`
+    return { id: String(i + 1), subject, status }
+  })
+  return { items, kind: 'step', sinceUpdate: 0 }
+}
+
 /** The app checks off the plan's last step when the main turn ends normally. */
 export const finishPlan = (m: TaskMirror): TaskMirror =>
   m.kind === 'plan' && m.items.some(t => t.status === 'in_progress')

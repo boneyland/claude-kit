@@ -1,9 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AgentRun, Flow, Panel, Phase, PlannedTask } from '../types'
+import type { AgentRun, Flow, Panel, Phase, PlannedTask, TaskMirror } from '../types'
 import { SPRITE_COLS, SPRITE_FRAMES, SPRITE_ROWS, spritePixels, spritePng } from './sprite'
-import { activityOf, applyTaskCall, finishPlan, isOpen, NUDGE_AFTER, nudgeText, TASK_TOOLS, taskFlow } from './tasks'
+import { activityOf, applyStepCall, applyTaskCall, finishPlan, isOpen, NUDGE_AFTER, nudgeText, TASK_TOOLS, taskFlow } from './tasks'
 
 const flow = atom({ plugin: 'savvy-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'savvy-progress', key: 'agents' } as const, [])
@@ -1096,7 +1096,8 @@ export const register: Register = (on, options) => {
     await $.tool.register({
       name: 'step',
       description:
-        'For savvy-flow workers: report progress on your own task to the agents panel. ' +
+        'Report progress on your own task: a subagent\'s shows on its card in the agents panel, the main session\'s in the bar above the prompt ' +
+        '(the main session: only when no task-list tool such as TodoWrite or TaskCreate is offered and no /savvy-flow runs; use those when they are). ' +
         'Right after reading the brief, call it with `total` (your plan in 3-8 steps) and `done: 0`; ' +
         'call it again as each step finishes, and once more right before your final report with `done` equal to `total` when the task is done. ' +
         'Cheap and silent: it only draws a bar.',
@@ -1227,7 +1228,16 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: STEP_TOOL }, async ($, e) => {
     const input = e as unknown as { done?: number; total?: number; note?: string }
     const agentId = e.agentId
-    if (!agentId) return { result: 'ignored: only subagents report steps' }
+    // The main session's report draws the bar above the prompt, unless a flow or
+    // Claude Code's own task list already holds it.
+    if (!agentId) {
+      if ((await read($, flow)) !== null) return { result: 'ignored: the /savvy-flow bar is showing; report with progress' }
+      if (taskMode === 'off') return { result: 'ignored: the task bar is off (taskList: off)' }
+      let shown: TaskMirror | null = null
+      await update($, taskList, m => (shown = applyStepCall(m, input)) ?? m)
+      const f = shown && taskFlow(shown, '')
+      return { result: f ? `ok: ${f.done}/${f.total}` : 'ignored: the task list is open; keep it up to date instead' }
+    }
     await adopt($, agentId)
     let matched = false
     await update($, agents, list =>
@@ -1264,6 +1274,8 @@ export const register: Register = (on, options) => {
     const call = e as unknown as Record<string, unknown> & { tool: string }
     const isMain = !e.agentId
     const isTaskTool = TASK_TOOLS.has(e.tool)
+    // A step report is the bar's own input, not something Claude is doing.
+    if (e.tool === STEP_TOOL) return next(e)
     if (isMain && !isTaskTool) await update($, activity, () => activityOf(call))
 
     const r = await next(e)
@@ -1276,7 +1288,7 @@ export const register: Register = (on, options) => {
 
     let kind: 'task' | 'todo' | null = null
     await update($, taskList, m => {
-      if (!isOpen(m) || m.kind === 'plan') return m.sinceUpdate ? { ...m, sinceUpdate: 0 } : m
+      if (!isOpen(m) || m.kind === 'plan' || m.kind === 'step') return m.sinceUpdate ? { ...m, sinceUpdate: 0 } : m
       const count = m.sinceUpdate + 1
       if (count < NUDGE_AFTER) return { ...m, sinceUpdate: count }
       kind = m.kind
