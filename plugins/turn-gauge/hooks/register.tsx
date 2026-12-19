@@ -156,6 +156,10 @@ const recordTokens = async ($: EngineInterface, usage: TurnUsage, isMain: boolea
 // Each agent's cost as `$.agent.list()` gave it when the main turn started, and as last seen.
 const agentSpend = atom({ plugin: 'turn-gauge', key: 'agentSpend' } as const, { base: {}, seen: {} } as AgentSpend)
 
+// What an agent spent past its base. An agent's cost only grows, over its turns and
+// resumes; one below its base was started over (a new process), so all of it is new.
+const spentSince = (usd: number, base: number | undefined) => (base === undefined || usd < base ? usd : usd - base)
+
 // The running turn's subagent cost: what each agent's cost grew by since the turn
 // started. An agent the engine has dropped keeps its last reading.
 const sampleAgents = async ($: EngineInterface) => {
@@ -164,15 +168,21 @@ const sampleAgents = async ($: EngineInterface) => {
   for (const a of list) if (a.cost !== undefined) now[a.id] = a.cost.usd
   await update($, agentSpend, a => ({ ...a, seen: { ...a.seen, ...now } }))
   const { base, seen } = await read($, agentSpend)
-  const agentsCost = Object.entries(seen).reduce((sum, [id, usd]) => sum + Math.max(0, usd - (base[id] ?? 0)), 0)
+  const agentsCost = Object.entries(seen).reduce((sum, [id, usd]) => sum + spentSince(usd, base[id]), 0)
   await update($, stats, s => (s.agentsCost === agentsCost ? s : { ...s, agentsCost }))
 }
 
+// The base is every agent's last reading, those the engine has dropped included: an
+// agent resumed after its row went comes back with its whole cost, of which only
+// what it spends from here is this turn's.
 const startAgentSpend = async ($: EngineInterface) => {
   const list = await $.agent.list().catch(() => [])
-  const base: Record<string, number> = {}
-  for (const a of list) if (a.cost !== undefined) base[a.id] = a.cost.usd
-  await update($, agentSpend, () => ({ base, seen: base }))
+  const now: Record<string, number> = {}
+  for (const a of list) if (a.cost !== undefined) now[a.id] = a.cost.usd
+  await update($, agentSpend, a => {
+    const base = { ...a.seen, ...now }
+    return { base, seen: base }
+  })
   await update($, stats, s => ({ ...s, agentsCost: 0 }))
 }
 

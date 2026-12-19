@@ -13,7 +13,8 @@ export type Stats = {
   agentsCost?: number
 }
 
-// Each agent's cost (USD) when the main turn started, and as last seen, by agent id.
+// Each agent's cost (USD) when the main turn started, and as last seen, by agent id;
+// an agent the engine dropped keeps its reading in both.
 export type AgentSpend = {
   base: Record<string, number>
   seen: Record<string, number>

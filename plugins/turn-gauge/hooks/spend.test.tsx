@@ -381,6 +381,21 @@ test('a fresh session measures B, the price scale and a compaction summary from 
   await $.turn.start({ text: 'go', turnId: 't4' })
   expect(live.stats.agentsCost).toBe(0)
   expect(live.stats.recentCosts?.length).toBe(3)
+
+  // An agent the engine dropped before this turn, resumed in it under its id, comes
+  // back with its whole cost: only what it spends from here is this turn's.
+  live.agents = [{ id: 'old', usd: 0.7 }]
+  live.usd = 1.3
+  steps.push([usage({ cache_read_input_tokens: 1_000 })])
+  for await (const _ of $.turn.step({ turnId: 'r1', index: 0, model: 'claude-opus-5-5', messageCount: 1, agentId: 'old' })) void _
+  expect(Math.round(live.stats.agentsCost * 1000) / 1000).toBe(0.08)
+
+  // One whose cost fell below its base was started over: all of it is new.
+  await $.turn.start({ text: 'go', turnId: 't5' })
+  live.agents = [{ id: 'old', usd: 0.05 }]
+  steps.push([usage({ cache_read_input_tokens: 1_000 })])
+  for await (const _ of $.turn.step({ turnId: 'r2', index: 0, model: 'claude-opus-5-5', messageCount: 1, agentId: 'old' })) void _
+  expect(Math.round(live.stats.agentsCost * 1000) / 1000).toBe(0.05)
 })
 
 test('a fresh session measures its warm-up over its first turns, and a compaction cancels it', async ($, on) => {
