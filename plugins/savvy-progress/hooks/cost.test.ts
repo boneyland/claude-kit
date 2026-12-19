@@ -81,3 +81,20 @@ for (const [model, percent] of [['claude-haiku-5-5', 13], ['claude-haiku-4-5', 6
     expect(await shows($, new RegExp(`ctx ${percent}%`))).toBeDefined()
   })
 }
+
+// Where the engine lists the agent, its own cost, tokenCount and window win over
+// the estimate from usage, so the panel matches Claude Code's own agent rows.
+test('engine: the engine reading of an agent replaces the estimate', async ($, on) => {
+  on('agent.list', () => ({ value: [{ id: 'a1', type: 'general-purpose', description: 'Priced work', status: 'running', cost: { usd: 1.23 }, tokenCount: 50_000, contextWindowSize: 200_000, tokenSamples: [] }] as never }))
+  await worker($, on, 'claude-haiku-5-5', LONG)
+  await step($, 'claude-haiku-5-5')
+  // Estimated, it would be ≈$0.09 at 13% of a 1M window.
+  expect(await shows($, /ctx 25% · 50k\s+≈\$1\.23 /)).toBeDefined()
+})
+
+test('engine: at the end of a run the engine reading wins over the turn sum', async ($, on) => {
+  on('agent.list', () => ({ value: [{ id: 'a1', type: 'general-purpose', description: 'Priced work', status: 'running', cost: { usd: 2.5 }, tokenCount: 0, tokenSamples: [] }] as never }))
+  await worker($, on, 'claude-opus-5-5')
+  await ($.turn.complete as (e: unknown) => Promise<unknown>)({ agentId: 'a1', reason: 'answer', answer: 'ok', usage: { model: 'claude-opus-5-5', ...TURN } })
+  expect(await shows($, /≈\$2\.50 /)).toBeDefined()
+})

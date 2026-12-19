@@ -12,7 +12,7 @@ A Claude Code mod: a progress bar above the prompt and a live panel of subagents
 - `mcp__savvy-progress__progress`: the orchestrator reports the plan, phase and accepted tasks. Only the main session can: a call from a subagent is ignored, so a worker cannot rename, finish or reset the flow.
 - `mcp__savvy-progress__step`: a worker reports its own steps (`done`, `total`, `note`). The report shows as `3/5 note` on the agent's row, in its tier's color; a worker that does not report shows only its context fill, cost and time. The main session can call it too: its report draws the bar above the prompt, unless a flow is reported or Claude Code's own task list is open, which then keep the bar (the call returns `ignored`). The tool is listed up front rather than behind ToolSearch, and each `savvy-*` worker gets one line at the end of its brief asking for these reports.
 
-Cost is a rough estimate from token counts and a built-in per-model price table (`PRICES` in `hooks/register.tsx`, list prices as of 2026-10-10), not a bill. Cache writes are priced at the 1-hour rate, which is what Claude Code writes on a subscription; a session that writes 5-minute entries is overestimated there.
+Cost and context are the engine's own figures for each agent (`$.agent.list()`'s `cost`, `tokenCount` and `contextWindowSize`), the ones Claude Code's own agent rows and `/cost` use: an estimate at list price, not a bill. Where the engine keeps none (a teammate in a pane of its own), the panel estimates from token counts with a built-in per-model price table (`PRICES` in `hooks/register.tsx`, list prices as of 2026-10-10), cache writes at the 1-hour rate; subagents write 5-minute entries, so that fallback runs high.
 
 ## Settings
 

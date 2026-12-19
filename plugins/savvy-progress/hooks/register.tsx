@@ -416,9 +416,11 @@ const runModel = (a: AgentRun): string => (a.effort ? `${modelName(a.model)} · 
 
 // USD per million tokens: input, output, cache read, cache write. The first row that
 // matches a model id wins, so a release sits above its family.
-// The engine reports tokens, not money, so the panel's cost is an estimate. It reports
-// one cache-write count with no split by lifetime; writes are priced at the 1-hour
-// rate (2x input), which is what Claude Code writes on a subscription.
+// The panel shows the engine's own reading of an agent (`$.agent.list()`: cost,
+// tokenCount, window), the figures Claude Code's own rows show. These prices are the
+// fallback where the engine keeps none, a teammate in a pane of its own: usage gives
+// one cache-write count with no split by lifetime, so writes go at the 1-hour rate
+// (2x input), an over-estimate for subagents, whose writes are 5-minute.
 type Price = [input: number, output: number, cacheRead: number, cacheWrite: number]
 
 const PRICES: [RegExp, Price][] = [
@@ -802,6 +804,14 @@ async function adopt($: EngineInterface, agentId: string): Promise<boolean> {
   })
   return true
 }
+
+// The engine's reading of one agent, as Claude Code's own agent rows show it;
+// undefined once the engine has dropped it, or where it lists none.
+const engineReading = ($: EngineInterface, agentId: string) =>
+  $.agent
+    .list()
+    .then(xs => xs.find(x => x.id === agentId))
+    .catch(() => undefined)
 
 const detectPixels = async ($: EngineInterface): Promise<boolean> => {
   if ((await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')) === '1') return true
@@ -1349,6 +1359,7 @@ export const register: Register = (on, options) => {
 
     if ((await adopt($, agentId)) && options.autoOpen === 'any') await autoOpen($, 'any-agent')
     const model = usage.model || e.model
+    const info = await engineReading($, agentId)
     await update($, agents, list =>
       list.map((a): AgentRun =>
         a.agentId !== agentId
@@ -1360,11 +1371,12 @@ export const register: Register = (on, options) => {
               status: 'running',
               endedAt: undefined,
               contextTokens:
+                info?.tokenCount ||
                 (usage.input_tokens || 0) +
-                (usage.cache_read_input_tokens || 0) +
-                (usage.cache_creation_input_tokens || 0) +
-                (usage.output_tokens || 0),
-              contextMax: windowOf(model),
+                  (usage.cache_read_input_tokens || 0) +
+                  (usage.cache_creation_input_tokens || 0) +
+                  (usage.output_tokens || 0),
+              contextMax: info?.contextWindowSize ?? windowOf(model),
               // Cache reads are the same context read again on every request: summed,
               // they ran the total far past what the run spent. Cost still prices them.
               tokens:
@@ -1372,7 +1384,7 @@ export const register: Register = (on, options) => {
                 (usage.input_tokens || 0) +
                 (usage.output_tokens || 0) +
                 (usage.cache_creation_input_tokens || 0),
-              costUsd: a.costUsd + costOf(model, usage, true),
+              costUsd: info?.cost ? info.cost.usd : a.costUsd + costOf(model, usage, true),
               steps: a.steps + 1,
             },
       ),
@@ -1385,6 +1397,7 @@ export const register: Register = (on, options) => {
     if (agentId) {
       await adopt($, agentId)
       const at = await $.clock.now()
+      const info = await engineReading($, agentId)
       await update($, agents, list =>
         list.map((a): AgentRun => {
           if (a.agentId !== agentId) return a
@@ -1404,6 +1417,9 @@ export const register: Register = (on, options) => {
                   costUsd: costOf(e.usage.model || a.model, e.usage, false),
                 }
               : {}),
+            ...(info?.cost ? { costUsd: info.cost.usd } : {}),
+            ...(info?.tokenCount ? { contextTokens: info.tokenCount } : {}),
+            ...(info?.contextWindowSize ? { contextMax: info.contextWindowSize } : {}),
           }
         }),
       )
