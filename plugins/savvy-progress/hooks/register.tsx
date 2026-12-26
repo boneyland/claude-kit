@@ -1065,8 +1065,14 @@ async function autoOpen($: EngineInterface, key: string): Promise<void> {
 }
 
 export const register: Register = (on, options) => {
+  // `terminalSteps: off`: the terminal draws no step or task counts, and a session
+  // started there does not offer Claude the step tool or ask workers to use it.
+  const hidesSteps = (surface: string | null | undefined): boolean => surface === 'terminal' && options.terminalSteps === 'off'
+  let hasStepTool = true
+
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    hasStepTool = !hidesSteps(e.surface)
     lang = await detectLang($, options.language)
     const style = String(options.terminalCrabs ?? 'auto')
     crabStyle = style === 'pixels' || style === 'cells' ? style : 'auto'
@@ -1103,7 +1109,7 @@ export const register: Register = (on, options) => {
         },
       },
     })
-    await $.tool.register({
+    if (hasStepTool) await $.tool.register({
       name: 'step',
       description:
         'Report progress on your own task: a subagent\'s shows on its card in the agents panel, the main session\'s in the bar above the prompt ' +
@@ -1315,7 +1321,7 @@ export const register: Register = (on, options) => {
   })
 
   on('agent.spawn', async ($, e, next) => {
-    const isUnbriefed = isWorker(e.subagentType) && !e.prompt.includes(STEP_TOOL)
+    const isUnbriefed = hasStepTool && isWorker(e.subagentType) && !e.prompt.includes(STEP_TOOL)
     const started = await next(isUnbriefed ? { ...e, prompt: e.prompt + STEP_BRIEF } : e)
     if (started.deny !== undefined) return started
 
@@ -1604,7 +1610,7 @@ export const register: Register = (on, options) => {
       const ctx = ctxOf(a)
       const model = runModel(a)
       // The worker's own step report, in its tier's color: `3/5 writing tests`.
-      const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' ' + a.stepNote : ''}` : ''
+      const steps = a.stepTotal && !hidesSteps(e.surface) ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' ' + a.stepNote : ''}` : ''
       const lines = (
         <Box key="lines" flexDirection="column" flexGrow={1} flexShrink={1}>
           <Box flexDirection="row" gap={1}>
@@ -1709,15 +1715,16 @@ export const register: Register = (on, options) => {
     const reported = await read($, flow)
     const mirror = reported === null && taskMode !== 'off' ? await read($, taskList) : null
     const isTasks = mirror !== null && mirror.items.length > 0
-    const shown = reported ?? (isTasks ? taskFlow(mirror, tr().tasks) : null)
-    // No flow and no list (the terminal offers Claude no task tools): the activity alone, while a turn runs.
+    const shown = hidesSteps(e.surface) ? null : (reported ?? (isTasks ? taskFlow(mirror, tr().tasks) : null))
+    // No flow and no list (the terminal offers Claude no task tools), or `terminalSteps: off`: the activity alone, while a turn runs.
     if (shown === null) {
       const doing = taskMode === 'off' ? '' : await read($, activity)
       if (!doing) return next(e)
       const drawn = await Promise.resolve(next(e)).catch(() => null)
       const below = drawn && typeof drawn === 'object' && (drawn as { type?: string }).type !== 'engine' ? drawn : null
       const { Box, Text, Button } = $.ui.resolve(e)
-      const crew = (await read($, agents)).length
+      const members = await read($, agents)
+      const crew = members.length + plannedOf(reported, members).length
       return (
         <Box flexDirection="column">
           <Box flexDirection={isRtl() ? 'row-reverse' : 'row'} gap={1}>

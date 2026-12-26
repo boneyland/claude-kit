@@ -1,6 +1,6 @@
 {
   "name": "savvy-progress",
-  "version": "1.13.8",
+  "version": "1.14.0",
   "description": "Progress bar above the prompt for /savvy-flow or Claude Code's own task list, with the current activity, plus an agents panel (/agents-info): running, finished and planned subagents with model, task progress, context, cost and time.",
   "author": {
     "name": "johnnyvizz",
@@ -39,6 +39,16 @@
         "auto",
         "pixels",
         "cells"
+      ]
+    },
+    "terminalSteps": {
+      "type": "string",
+      "title": "Steps in the terminal",
+      "description": "on: show step and task progress (such as 2/6) in the bar and on agent rows; off: hide it in the terminal, where Claude and its workers are then not asked to report steps",
+      "default": "on",
+      "options": [
+        "on",
+        "off"
       ]
     },
     "taskList": {

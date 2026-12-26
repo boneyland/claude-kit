@@ -24,6 +24,8 @@ Cost and context are the engine's own figures for each agent (`$.agent.list()`'s
 
 `terminalCrabs`: `auto` (default), `pixels` or `cells`. `auto` draws pixel sprites in kitty and Ghostty (or wherever `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`), and switches to the quadrant-block Clawd for the session if the terminal turns a sprite away.
 
+`terminalSteps`: `on` (default) or `off`. `off` hides step and task progress in the terminal, for the main session and subagents: the bar gives way to the activity row (what Claude is doing now, and the crew button), and agent rows show only context, cost and time. A session started in the terminal then does not offer Claude the `step` tool, and `savvy-*` workers are not asked for step reports. The desktop app still draws progress, but a session started in the terminal and viewed there has no step reports to show. Takes effect in a new session.
+
 `taskList`: `nudge` (default), `mirror` or `off`. `nudge` mirrors the task list in the bar and sends the reminder above; `mirror` draws the bar without reminders; `off` leaves the task list alone, and draws no activity row without a flow.
 
 `autoOpen`: `savvy` (default) or `any`. With `savvy` the panel opens by itself when a `savvy-*` worker starts or a plan is reported. With `any` it also opens, once per session, when any other subagent starts. `/agents-info` toggles it either way.
