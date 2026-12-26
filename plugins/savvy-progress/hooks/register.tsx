@@ -1249,7 +1249,8 @@ export const register: Register = (on, options) => {
     if (!agentId) {
       if ((await read($, flow)) !== null) return { result: 'ignored: the /savvy-flow bar is showing; report with progress' }
       if (taskMode === 'off') return { result: 'ignored: the task bar is off (taskList: off)' }
-      let shown: TaskMirror | null = null
+      // Cast: TypeScript doesn't see the callback's assignment and narrows a plain `null` to never.
+      let shown = null as TaskMirror | null
       await update($, taskList, m => (shown = applyStepCall(m, input)) ?? m)
       const f = shown && taskFlow(shown, '')
       return { result: f ? `ok: ${f.done}/${f.total}` : 'ignored: the task list is open; keep it up to date instead' }
